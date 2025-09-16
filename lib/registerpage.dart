@@ -195,6 +195,8 @@ class _RegisterpageState extends State<Registerpage> {
                             child: TextFormField(
                               controller: _mooCtrl,
                               decoration: _dec('หมู่'),
+                              validator: (v) =>
+                                  (v == null || v.trim().isEmpty) ? 'กรอกหมู่' : null,
                             ),
                           ),
                         ],

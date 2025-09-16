@@ -15,10 +15,10 @@ class Shoppage extends StatefulWidget {
 
 class _ShoppageState extends State<Shoppage> {
   int? _shopId;
-  Shop? _shop;               // ✅ เก็บข้อมูลร้านจาก API
-  bool _loading = true;      // โหลดค่า shop_id ครั้งแรก
-  bool _fetching = false;    // กำลังโหลดข้อมูลร้านจาก API
-  String? _error;            // เก็บ error ขณะดึงข้อมูล
+  Shop? _shop; // ✅ เก็บข้อมูลร้านจาก API
+  bool _loading = true; // โหลดค่า shop_id ครั้งแรก
+  bool _fetching = false; // กำลังโหลดข้อมูลร้านจาก API
+  String? _error; // เก็บ error ขณะดึงข้อมูล
 
   @override
   void initState() {
@@ -79,16 +79,17 @@ class _ShoppageState extends State<Shoppage> {
 
     // ช่วงกำลังโหลด shop_id จาก SharedPreferences
     if (_loading) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
     // ไม่พบ shop_id
     if (_shopId == null || _shopId! <= 0) {
       return Scaffold(
         appBar: AppBar(
-          title: const Text("ข้อมูลร้านค้าของฉัน", style: TextStyle(fontSize: 24)),
+          title: const Text(
+            "ข้อมูลร้านค้าของฉัน",
+            style: TextStyle(fontSize: 24),
+          ),
           backgroundColor: const Color.fromARGB(255, 129, 236, 132),
           centerTitle: true,
         ),
@@ -117,23 +118,13 @@ class _ShoppageState extends State<Shoppage> {
     // มี shop_id แล้ว แสดงหน้า
     return Scaffold(
       appBar: AppBar(
-        title: const Text("ข้อมูลร้านค้าของฉัน", style: TextStyle(fontSize: 24)),
+        title: const Text(
+          "ข้อมูลร้านค้าของฉัน",
+          style: TextStyle(fontSize: 24),
+        ),
         backgroundColor: const Color.fromARGB(255, 129, 236, 132),
         centerTitle: true,
         actions: [
-          IconButton(
-            tooltip: 'รีเฟรช',
-            icon: _fetching
-                ? const Padding(
-                    padding: EdgeInsets.all(12.0),
-                    child: SizedBox(
-                      width: 18, height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  )
-                : const Icon(Icons.refresh),
-            onPressed: _fetching ? null : _fetchShop,
-          ),
           IconButton(
             tooltip: 'ออกจากระบบ',
             icon: const Icon(Icons.logout),
@@ -160,10 +151,13 @@ class _ShoppageState extends State<Shoppage> {
                   children: [
                     Text(
                       _shop?.shopName ?? "ร้านของฉัน",
-                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     const SizedBox(height: 6),
-                    
+
                     const SizedBox(height: 10),
                     Text(
                       _buildAddress(_shop),
@@ -172,7 +166,9 @@ class _ShoppageState extends State<Shoppage> {
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      _shop?.phone?.trim().isNotEmpty == true ? _shop!.phone! : "-",
+                      _shop?.phone?.trim().isNotEmpty == true
+                          ? _shop!.phone!
+                          : "-",
                       style: const TextStyle(fontSize: 16),
                     ),
                     if (_error != null) ...[
@@ -188,11 +184,21 @@ class _ShoppageState extends State<Shoppage> {
                     SizedBox(
                       width: double.infinity,
                       child: OutlinedButton(
-                        onPressed: () {
-                          Navigator.push(
+                        onPressed: () async {
+                          final bool? updated = await Navigator.push<bool>(
                             context,
-                            MaterialPageRoute(builder: (_) => const Shopeditpage()),
+                            MaterialPageRoute(
+                              builder: (_) => const Shopeditpage(),
+                            ),
                           );
+                          if (updated == true && mounted) {
+                            await _fetchShop(); // ✅ โหลดข้อมูลจาก API ใหม่
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('อัปเดตข้อมูลร้านเรียบร้อย'),
+                              ),
+                            );
+                          }
                         },
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 12),
@@ -227,8 +233,10 @@ class _ShoppageState extends State<Shoppage> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                  child: const Text("ส่งคำขอตรวจ",
-                      style: TextStyle(fontSize: 16, color: Colors.white)),
+                  child: const Text(
+                    "ส่งคำขอตรวจ",
+                    style: TextStyle(fontSize: 16, color: Colors.white),
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
@@ -259,21 +267,29 @@ class _ShoppageState extends State<Shoppage> {
                     Row(
                       children: [
                         const Expanded(
-                          child: Text("วันนัดตรวจ",
-                              style: TextStyle(
-                                  fontWeight: FontWeight.w600, fontSize: 16)),
+                          child: Text(
+                            "วันนัดตรวจ",
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 16,
+                            ),
+                          ),
                         ),
                         Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 8),
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(8),
                             border: Border.all(
-                                color: Colors.grey.shade300, width: 1),
+                              color: Colors.grey.shade300,
+                              width: 1,
+                            ),
                           ),
                           child: const Text("00/00/0000"),
-                        )
+                        ),
                       ],
                     ),
 
@@ -285,7 +301,9 @@ class _ShoppageState extends State<Shoppage> {
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                            color: Colors.grey.shade300, width: 1.2),
+                          color: Colors.grey.shade300,
+                          width: 1.2,
+                        ),
                       ),
                       child: Column(
                         children: const [
@@ -310,16 +328,23 @@ class _ShoppageState extends State<Shoppage> {
                         onPressed: () {
                           Navigator.push(
                             context,
-                            MaterialPageRoute(builder: (_) => const Certificate()),
+                            MaterialPageRoute(
+                              builder: (_) => const Certificate(),
+                            ),
                           );
                         },
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 12),
-                          side: const BorderSide(color: Colors.grey, width: 1.2),
+                          side: const BorderSide(
+                            color: Colors.grey,
+                            width: 1.2,
+                          ),
                           backgroundColor: Colors.white,
                         ),
-                        child: const Text("ดาวน์โหลดใบรับรอง",
-                            style: TextStyle(color: Colors.black)),
+                        child: const Text(
+                          "ดาวน์โหลดใบรับรอง",
+                          style: TextStyle(color: Colors.black),
+                        ),
                       ),
                     ),
                   ],
@@ -426,9 +451,10 @@ class _StatusRow extends StatelessWidget {
     return Row(
       children: [
         Expanded(
-          child: Text(label,
-              style:
-                  const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          ),
         ),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -439,7 +465,10 @@ class _StatusRow extends StatelessWidget {
           ),
           child: Text(
             badgeText,
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
       ],
@@ -470,20 +499,27 @@ class _StatusGroup extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Text(title,
-                style:
-                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            child: Text(
+              title,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            ),
           ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
               color: statusColor,
               borderRadius: BorderRadius.circular(8),
-              boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 2)],
+              boxShadow: const [
+                BoxShadow(color: Colors.black12, blurRadius: 2),
+              ],
             ),
-            child: Text(statusText,
-                style: const TextStyle(
-                    color: Colors.black, fontWeight: FontWeight.w700)),
+            child: Text(
+              statusText,
+              style: const TextStyle(
+                color: Colors.black,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
           ),
         ],
       ),
