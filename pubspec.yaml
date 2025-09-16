@@ -1,0 +1,31 @@
+name: safevege
+description: "A new Flutter project."
+publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.8.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  google_maps_flutter: ^2.7.0
+  geolocator: ^10.1.0   # (หาตำแหน่งปัจจุบัน)
+  url_launcher: ^6.3.1
+  geocoding: ^2.1.1
+  file_picker: ^8.0.3
+  dio: ^5.7.0              # ✅ ใช้สำหรับ API
+  flutter_dotenv: ^5.1.0   # ✅ ใช้โหลดไฟล์ .env
+  cupertino_icons: ^1.0.8  # ไอคอน iOS
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - .env
