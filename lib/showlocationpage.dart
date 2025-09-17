@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import 'loginuserpage.dart';
-// import 'package:google_maps_flutter/google_maps_flutter.dart'; // 👉 ชั่วคราวยังไม่ใช้ แผนที่ เลยคอมเมนท์ import ไว้ก่อน
+import 'shoppage.dart';
 
 class ShowLocationPage extends StatefulWidget {
   const ShowLocationPage({super.key});
@@ -12,13 +14,29 @@ class ShowLocationPage extends StatefulWidget {
 class _ShowLocationPageState extends State<ShowLocationPage> {
   final _searchCtrl = TextEditingController();
 
-  // ✅ รายการร้าน (เพิ่มหลายร้าน)
   final List<_Shop> _shops = const [
     _Shop(name: "สวนผักปลอดสาร A", lat: 18.7950, lng: 98.9980),
     _Shop(name: "Green Veggie Market", lat: 18.7820, lng: 98.9905),
     _Shop(name: "Organic Corner", lat: 18.7765, lng: 98.9800),
     _Shop(name: "ร้านผักไร้สารพิษ บ้านสวน", lat: 18.8002, lng: 98.9751),
   ];
+
+  int? _shopId;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadShopId();
+  }
+
+  Future<void> _loadShopId() async {
+    final prefs = await SharedPreferences.getInstance();
+    setState(() {
+      _shopId = prefs.getInt('shop_id');
+      _loading = false;
+    });
+  }
 
   @override
   void dispose() {
@@ -27,7 +45,9 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
   }
 
   Future<void> _openGoogleMaps(double lat, double lng) async {
-    final url = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$lat,$lng");
+    final url = Uri.parse(
+      "https://www.google.com/maps/dir/?api=1&destination=$lat,$lng",
+    );
     if (await canLaunchUrl(url)) {
       await launchUrl(url, mode: LaunchMode.externalApplication);
     } else {
@@ -36,33 +56,57 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
   }
 
   void _onSearch(String q) {
-    // TODO: ใส่ลอจิกค้นหาร้านจริง (เช่น กรอง _shops ตามคำค้น)
     debugPrint("ค้นหา: $q");
   }
 
   @override
   Widget build(BuildContext context) {
+    final loginButton = OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        side: const BorderSide(color: Colors.black, width: 1.5),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        backgroundColor: Colors.white,
+      ),
+      onPressed: () async {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const Loginuserpage()),
+        );
+        _loadShopId(); // refresh เมื่อกลับจากหน้า login
+      },
+      child: const Text("เข้าสู่ระบบ", style: TextStyle(color: Colors.black, fontSize: 16)),
+    );
+
+    final profileIcon = IconButton(
+      tooltip: 'ร้านของฉัน',
+      onPressed: () async {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const Shoppage()),
+        );
+        _loadShopId(); // refresh เมื่อกลับจากหน้า shoppage
+      },
+      icon: const Icon(Icons.person, color: Colors.black),
+    );
+
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
         title: const Text("ร้านค้าผักปลอดสารพิษ", style: TextStyle(fontSize: 24)),
         backgroundColor: const Color.fromARGB(255, 129, 236, 132),
         actions: [
-          OutlinedButton(
-            style: OutlinedButton.styleFrom(
-              side: const BorderSide(color: Colors.black, width: 1.5),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              backgroundColor: Colors.white,
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.only(right: 12),
+              child: Center(
+                child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: (_shopId != null && _shopId! > 0) ? profileIcon : loginButton,
             ),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const Loginuserpage()), // 👈 ไปหน้า Loginuserpage
-              );
-            },
-            child: const Text("เข้าสู่ระบบ", style: TextStyle(color: Colors.black, fontSize: 16)),
-          ),
-          const SizedBox(width: 8),
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(60),
@@ -93,7 +137,6 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
 
       body: Column(
         children: [
-          // 🔲 พื้นที่แผนที่เดิม — คอมเมนต์ไว้ก่อนตามที่ขอ
           Expanded(
             child: Container(
               margin: const EdgeInsets.all(12),
@@ -109,8 +152,6 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
               ),
             ),
           ),
-
-          // ✅ รายชื่อร้าน + ปุ่มนำทาง (แสดงหลายร้าน)
           Expanded(
             child: Container(
               decoration: const BoxDecoration(
@@ -156,7 +197,6 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
   }
 }
 
-// ✅ โมเดลร้านเล็กๆ
 class _Shop {
   final String name;
   final double lat;

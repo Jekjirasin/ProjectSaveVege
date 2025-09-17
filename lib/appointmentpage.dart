@@ -75,6 +75,7 @@ class _AppointmentpageState extends State<Appointmentpage> {
   @override
   Widget build(BuildContext context) {
     final lightBg = const Color(0xFFE7F5E7);
+    final primary = const Color(0xFF47A7F5); // โทนหลักของปุ่ม/ไฮไลต์
 
     return Scaffold(
       appBar: AppBar(
@@ -132,7 +133,6 @@ class _AppointmentpageState extends State<Appointmentpage> {
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: 4),
-                    // แสดงรายการผักแบบจุดนำหน้า
                     ...widget.veggies.map(
                       (v) => Text("• $v", style: const TextStyle(fontSize: 16)),
                     ),
@@ -141,7 +141,7 @@ class _AppointmentpageState extends State<Appointmentpage> {
               ),
               const SizedBox(height: 12),
 
-              // SECTION 2: ปฏิทิน + หมายเหตุ + ปุ่มกำหนดวัน
+              // SECTION 2: ปฏิทิน + หมายเหตุ + ปุ่มกำหนดวัน (สบายตาขึ้น)
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(16),
@@ -156,16 +156,54 @@ class _AppointmentpageState extends State<Appointmentpage> {
                       "เลือกวันตรวจ",
                       style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
+                    const Text(
+                      "เลือกวันตั้งแต่วันนี้ไปจนถึงภายใน 1 ปี",
+                      style: TextStyle(color: Colors.black54, fontSize: 13),
+                    ),
+                    const SizedBox(height: 10),
 
-                    CalendarDatePicker(
-                      initialDate: DateTime.now(),
-                      firstDate: DateTime.now(),
-                      lastDate: DateTime.now().add(const Duration(days: 365)),
-                      onDateChanged: (d) => setState(() => _selectedDate = d),
+                    // 👉 การ์ดสำหรับปฏิทิน — อ่านง่าย นุ่มตา
+                    Card(
+                      elevation: 1.5,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+                        child: Theme(
+                          // ปรับโทนสีของปฏิทินให้ชัดขึ้น อ่านง่าย
+                          data: Theme.of(context).copyWith(
+                            colorScheme: Theme.of(context).colorScheme.copyWith(
+                                  primary: primary,          // สีเลือกวัน / ปุ่มเปลี่ยนเดือน
+                                  onPrimary: Colors.white,   // สีตัวอักษรบนพื้น primary
+                                  surface: Colors.white,     // พื้นหลังปฏิทิน
+                                  onSurface: Colors.black87, // สีตัวหนังสือปฏิทิน
+                                ),
+                            textTheme: Theme.of(context).textTheme.copyWith(
+                                  titleMedium: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                            // สำหรับ Flutter เวอร์ชันใหม่ ๆ จะมี DatePickerTheme ใช้ร่วมได้
+                            datePickerTheme: const DatePickerThemeData(
+                              backgroundColor: Colors.white,
+                              dayOverlayColor: MaterialStatePropertyAll(Color(0x1447A7F5)),
+                              todayForegroundColor: MaterialStatePropertyAll(Colors.black87),
+                              todayBorder: BorderSide(color: Color(0xFF47A7F5)),
+                            ),
+                          ),
+                          child: CalendarDatePicker(
+                            initialDate: DateTime.now(),
+                            firstDate: DateTime.now(),
+                            lastDate: DateTime.now().add(const Duration(days: 365)),
+                            onDateChanged: (d) => setState(() => _selectedDate = d),
+                          ),
+                        ),
+                      ),
                     ),
 
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 12),
                     TextField(
                       controller: _noteCtrl,
                       maxLines: 3,
@@ -182,7 +220,7 @@ class _AppointmentpageState extends State<Appointmentpage> {
                       child: ElevatedButton(
                         onPressed: _submit,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF47A7F5),
+                          backgroundColor: primary,
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10),
@@ -194,7 +232,7 @@ class _AppointmentpageState extends State<Appointmentpage> {
                         ),
                       ),
                     ),
-                  ], 
+                  ],
                 ),
               ),
               const SizedBox(height: 8),

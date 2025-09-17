@@ -48,7 +48,6 @@ class _LoginuserpageState extends State<Loginuserpage> {
     });
 
     try {
-      // ✅ login คืนค่าเป็น Map<String, dynamic> ตามที่ปรับ repository แล้ว
       final Map<String, dynamic> result = await _authRepo.login(
         _usernameCtrl.text.trim(),
         _passwordCtrl.text.trim(),
@@ -60,7 +59,6 @@ class _LoginuserpageState extends State<Loginuserpage> {
       final dynamic shopIdRaw = result['shop_id'];
 
       if (success && shopIdRaw != null) {
-        // แปลงให้เป็น int อย่างปลอดภัย
         final int shopId = (shopIdRaw is int)
             ? shopIdRaw
             : int.tryParse(shopIdRaw.toString()) ?? -1;
@@ -70,16 +68,13 @@ class _LoginuserpageState extends State<Loginuserpage> {
           return;
         }
 
-        // ✅ เก็บ shop_id ลง SharedPreferences
         final prefs = await SharedPreferences.getInstance();
         await prefs.setInt('shop_id', shopId);
 
-        // แสดงผลและนำทางต่อ
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text("เข้าสู่ระบบสำเร็จ (shop_id: $shopId)")),
         );
 
-        // ✅ นำทางไป Shoppage โดย 'ไม่ส่งพารามิเตอร์' แล้ว
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(builder: (_) => const Shoppage()),
@@ -104,6 +99,10 @@ class _LoginuserpageState extends State<Loginuserpage> {
       appBar: AppBar(
         title: const Text("เข้าสู่ระบบ", style: TextStyle(fontSize: 24)),
         backgroundColor: const Color.fromARGB(255, 129, 236, 132),
+        leading: IconButton( // ✅ ปุ่ม Back กลับ
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => Navigator.pop(context),
+        ),
       ),
       body: Padding(
         padding: const EdgeInsets.all(24.0),
@@ -131,8 +130,9 @@ class _LoginuserpageState extends State<Loginuserpage> {
                 border: border,
                 prefixIcon: const Icon(Icons.lock),
                 suffixIcon: IconButton(
-                  icon:
-                      Icon(_obscurePw ? Icons.visibility_off : Icons.visibility),
+                  icon: Icon(
+                    _obscurePw ? Icons.visibility_off : Icons.visibility,
+                  ),
                   onPressed: () => setState(() => _obscurePw = !_obscurePw),
                 ),
               ),
@@ -192,7 +192,9 @@ class _LoginuserpageState extends State<Loginuserpage> {
             OutlinedButton(
               style: OutlinedButton.styleFrom(
                 side: const BorderSide(
-                    color: Color.fromARGB(255, 63, 141, 63), width: 1.5),
+                  color: Color.fromARGB(255, 63, 141, 63),
+                  width: 1.5,
+                ),
                 padding:
                     const EdgeInsets.symmetric(vertical: 14, horizontal: 24),
                 shape: RoundedRectangleBorder(
