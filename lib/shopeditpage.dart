@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:dio/dio.dart';
 import 'package:safevege/config/api_service.dart'; // ✅ ใช้ Dio จากโปรเจกต์คุณ
 
 class Shopeditpage extends StatefulWidget {
@@ -14,16 +15,17 @@ class _ShopeditpageState extends State<Shopeditpage> {
 
   // Controllers
   final _nameCtrl = TextEditingController();
-  final _houseNumberCtrl = TextEditingController(); // ✅ เพิ่มบ้านเลขที่
+  final _houseNumberCtrl = TextEditingController(); // บ้านเลขที่
   final _mooCtrl = TextEditingController();
   final _streetCtrl = TextEditingController();
   final _subdistrictCtrl = TextEditingController(); // tumbon
   final _districtCtrl = TextEditingController(); // amper
   final _provinceCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
+
+  // Password
   final _oldPwCtrl = TextEditingController();
   final _newPwCtrl = TextEditingController();
-
   bool _obscureOldPw = true;
   bool _obscureNewPw = true;
 
@@ -72,7 +74,7 @@ class _ShopeditpageState extends State<Shopeditpage> {
       final res = await ApiService.dio.get('/shops/$_shopId');
       final data = res.data as Map<String, dynamic>;
 
-      // ตั้งค่าเริ่มต้นลงฟอร์ม
+      // ตั้งค่าเริ่มต้นลงฟอร์ม (คีย์ให้ตรงกับ backend)
       _nameCtrl.text = (data['shopName'] ?? '').toString();
       _houseNumberCtrl.text = (data['houseNumber'] ?? '').toString();
       _mooCtrl.text = (data['moo'] ?? '').toString();
@@ -93,6 +95,7 @@ class _ShopeditpageState extends State<Shopeditpage> {
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
 
+    // --- สร้าง body สำหรับแก้ไขข้อมูลร้าน ---
     final body = <String, dynamic>{
       'shopName': _nameCtrl.text.trim(),
       'houseNumber': _houseNumberCtrl.text.trim(),
@@ -104,34 +107,81 @@ class _ShopeditpageState extends State<Shopeditpage> {
       'phone': _phoneCtrl.text.trim(),
     };
 
-    // แนบรหัสผ่านเฉพาะเมื่อกรอกจริง
-    if (_oldPwCtrl.text.trim().isNotEmpty ||
-        _newPwCtrl.text.trim().isNotEmpty) {
-      body['oldPassword'] = _oldPwCtrl.text.trim();
-      body['newPassword'] = _newPwCtrl.text.trim();
+    final oldPw = _oldPwCtrl.text.trim();
+    final newPw = _newPwCtrl.text.trim();
+
+    // --- กติกาการเปลี่ยนรหัสผ่าน ---
+    final wantChangePassword = oldPw.isNotEmpty || newPw.isNotEmpty;
+    if (wantChangePassword) {
+      if (oldPw.isEmpty || newPw.isEmpty) {
+        _showSnack('ถ้าจะเปลี่ยนรหัสผ่าน กรุณากรอกทั้ง "รหัสผ่านเดิม" และ "รหัสผ่านใหม่"');
+        return;
+      }
+      if (newPw.length < 6) {
+        _showSnack('รหัสผ่านใหม่ควรมีอย่างน้อย 6 ตัวอักษร');
+        return;
+      }
+      // ✅ ตามสัญญา API: ต้องส่ง { oldPassword, password }
+      body['oldPassword'] = oldPw;
+      body['password'] = newPw;
     }
 
     try {
       setState(() => _saving = true);
 
-      // ถ้าแบ็กเอนด์ใช้ POST ให้เปลี่ยนเป็น .post('/shops/edit/$_shopId', data: body)
-      await ApiService.dio.put('/shops/edit/$_shopId', data: body);
+      // ใช้เส้นเดิม (PUT) ตามที่มีอยู่
+      final res = await ApiService.dio.put('/shops/edit/$_shopId', data: body);
+
+      // รูปแบบ response: { success: true/false, message: "..." }
+      bool ok = false;
+      String? msg;
+
+      if (res.data is Map) {
+        final map = res.data as Map;
+        ok = (map['success'] == true);
+        msg = map['message']?.toString();
+      }
 
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('บันทึกข้อมูลเรียบร้อย')));
 
-      // ปิดหน้าและส่งสัญญาณกลับ (ถ้าหน้าก่อนหน้าจะ refresh)
-      Navigator.of(context).pop(true);
+      if (ok) {
+        // ล้างช่องรหัสผ่านเพื่อความปลอดภัย
+        _oldPwCtrl.clear();
+        _newPwCtrl.clear();
+
+        _showSnack(msg ?? 'บันทึกข้อมูลเรียบร้อย', success: true);
+        // ปิดหน้าและส่งสัญญาณกลับ (หน้าก่อนหน้าจะ refresh ได้)
+        Navigator.of(context).pop(true);
+      } else {
+        _showSnack(msg ?? 'บันทึกไม่สำเร็จ');
+      }
+    } on DioException catch (e) {
+      // แปลง error ให้อ่านง่าย
+      final msgFromServer = e.response?.data is Map
+          ? (e.response!.data['message']?.toString())
+          : null;
+
+      // กรณีรหัสผ่านเดิมผิด/ไม่ผ่าน validation ของหลังบ้าน
+      if (!mounted) return;
+      _showSnack(
+        msgFromServer ??
+            'บันทึกไม่สำเร็จ: ${e.response?.statusCode ?? ''} ${e.message}',
+      );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('บันทึกไม่สำเร็จ: $e')));
+      _showSnack('บันทึกไม่สำเร็จ: $e');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  void _showSnack(String text, {bool success = false}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(text),
+        backgroundColor: success ? Colors.green : null,
+      ),
+    );
   }
 
   @override
@@ -185,7 +235,7 @@ class _ShopeditpageState extends State<Shopeditpage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('แก้ไขข้อมูลร้านค้า', style: TextStyle(fontSize: 24)),
+        title: const Text('แก้ไขข้อมูลร้านค้าshopeditpage.dart', style: TextStyle(fontSize: 24)),
         backgroundColor: const Color.fromARGB(255, 129, 236, 132),
       ),
       body: SafeArea(
@@ -202,9 +252,8 @@ class _ShopeditpageState extends State<Shopeditpage> {
                       labelText: 'ชื่อร้าน',
                       border: OutlineInputBorder(),
                     ),
-                    validator: (v) => v == null || v.trim().isEmpty
-                        ? 'กรุณากรอกชื่อร้าน'
-                        : null,
+                    validator: (v) =>
+                        v == null || v.trim().isEmpty ? 'กรุณากรอกชื่อร้าน' : null,
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
@@ -262,22 +311,21 @@ class _ShopeditpageState extends State<Shopeditpage> {
                       labelText: 'เบอร์โทรศัพท์',
                       border: OutlineInputBorder(),
                     ),
-                    validator: (v) => v == null || v.trim().isEmpty
-                        ? 'กรุณากรอกเบอร์โทร'
-                        : null,
+                    validator: (v) =>
+                        v == null || v.trim().isEmpty ? 'กรุณากรอกเบอร์โทร' : null,
                   ),
                   const SizedBox(height: 12),
+
+                  // Passwords
                   TextFormField(
                     controller: _oldPwCtrl,
                     obscureText: _obscureOldPw,
                     decoration: InputDecoration(
-                      labelText: 'รหัสผ่านเดิม (ถ้ามี)',
+                      labelText: 'รหัสผ่านเดิม (ถ้าจะเปลี่ยนรหัสผ่าน)',
                       border: const OutlineInputBorder(),
                       suffixIcon: IconButton(
                         icon: Icon(
-                          _obscureOldPw
-                              ? Icons.visibility_off
-                              : Icons.visibility,
+                          _obscureOldPw ? Icons.visibility_off : Icons.visibility,
                         ),
                         onPressed: () =>
                             setState(() => _obscureOldPw = !_obscureOldPw),
@@ -289,19 +337,18 @@ class _ShopeditpageState extends State<Shopeditpage> {
                     controller: _newPwCtrl,
                     obscureText: _obscureNewPw,
                     decoration: InputDecoration(
-                      labelText: 'รหัสผ่านใหม่ (ถ้ามี)',
+                      labelText: 'รหัสผ่านใหม่ (ถ้าจะเปลี่ยนรหัสผ่าน)',
                       border: const OutlineInputBorder(),
                       suffixIcon: IconButton(
                         icon: Icon(
-                          _obscureNewPw
-                              ? Icons.visibility_off
-                              : Icons.visibility,
+                          _obscureNewPw ? Icons.visibility_off : Icons.visibility,
                         ),
                         onPressed: () =>
                             setState(() => _obscureNewPw = !_obscureNewPw),
                       ),
                     ),
                   ),
+
                   const SizedBox(height: 24),
                   SizedBox(
                     width: double.infinity,

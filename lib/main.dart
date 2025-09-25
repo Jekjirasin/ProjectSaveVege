@@ -13,7 +13,6 @@ import 'package:safevege/shoppage.dart';
 import 'package:safevege/showlocationpage.dart';
 import 'package:safevege/adminpage.dart';
 
-
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await dotenv.load(fileName: ".env"); // ✅ โหลดค่าจากไฟล์ .env
@@ -40,7 +39,7 @@ class MainApp extends StatelessWidget {
         '/loginadminpage': (_) => const Loginadminpage(),
         '/adminpage': (_) => const Adminpage(),
         '/appointmentpage': (_) => const Appointmentpage(),
-        '/reportpage': (_) => const Reportpage(shopName: '', shopAddress: '', veggies: [],),
+        '/reportpage': (_) => const Reportpage(),
       },
     );
   }

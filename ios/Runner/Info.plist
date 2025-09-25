@@ -2,8 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- ✅ Permission สำหรับ Location -->
 	<key>NSLocationWhenInUseUsageDescription</key>
-    <string>ต้องการใช้ตำแหน่งเพื่อแนบที่อยู่ร้านค้า</string>
+	<string>ต้องการใช้ตำแหน่งเพื่อแสดงร้านผักใกล้คุณ</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>ต้องการใช้ตำแหน่งเพื่อให้แสดงร้านผักใกล้คุณแม้เปิดแอปอยู่เบื้องหลัง</string>
+
+	<!-- ✅ Config มาตรฐานของ Flutter -->
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

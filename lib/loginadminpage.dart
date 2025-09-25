@@ -43,9 +43,9 @@ class _LoginadminpageState extends State<Loginadminpage> {
     try {
       // 👇 เรียก API /admin
       final res = await ApiService.dio.post(
-        '/admin',
+        '/admin/login',
         data: {
-          'username': _usernameCtrl.text.trim(),
+          'name': _usernameCtrl.text.trim(),
           'password': _passwordCtrl.text.trim(),
         },
       );
@@ -55,7 +55,7 @@ class _LoginadminpageState extends State<Loginadminpage> {
 
       if (!mounted) return;
 
-      if (message.contains("success")) {
+      if (message.contains("Admin login success")) {
         // ✅ เก็บสถานะลง SharedPreferences (ถ้าต้องการจำว่า admin login อยู่)
         final prefs = await SharedPreferences.getInstance();
         await prefs.setBool('is_admin_logged_in', true);
@@ -87,7 +87,7 @@ class _LoginadminpageState extends State<Loginadminpage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text("เข้าสู่ระบบผู้ดูแล", style: TextStyle(fontSize: 24)),
+        title: const Text("เข้าสู่ระบบผู้ดูแลloginadminpage.dart", style: TextStyle(fontSize: 24)),
         backgroundColor: const Color.fromARGB(255, 129, 236, 132),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),

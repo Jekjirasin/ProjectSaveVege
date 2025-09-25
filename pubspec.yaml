@@ -11,7 +11,7 @@ dependencies:
   flutter:
     sdk: flutter
   google_maps_flutter: ^2.7.0
-  geolocator: ^10.1.0   # (หาตำแหน่งปัจจุบัน)
+  geolocator: ^13.0.1   # (หาตำแหน่งปัจจุบัน)
   url_launcher: ^6.3.1
   geocoding: ^2.1.1
   file_picker: ^8.0.3

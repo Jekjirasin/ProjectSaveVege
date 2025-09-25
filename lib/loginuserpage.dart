@@ -72,7 +72,7 @@ class _LoginuserpageState extends State<Loginuserpage> {
         await prefs.setInt('shop_id', shopId);
 
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("เข้าสู่ระบบสำเร็จ (shop_id: $shopId)")),
+          SnackBar(content: Text("เข้าสู่ระบบสำเร็จ")),
         );
 
         Navigator.pushReplacement(
@@ -84,7 +84,7 @@ class _LoginuserpageState extends State<Loginuserpage> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _error = "เกิดข้อผิดพลาด: $e");
+        setState(() => _error = "รหัสผ่านหรือชื่อผู้ใช้ไม่ถูกต้อง");
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -97,7 +97,7 @@ class _LoginuserpageState extends State<Loginuserpage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text("เข้าสู่ระบบ", style: TextStyle(fontSize: 24)),
+        title: const Text("เข้าสู่ระบบloginuserpage.dart", style: TextStyle(fontSize: 24)),
         backgroundColor: const Color.fromARGB(255, 129, 236, 132),
         leading: IconButton( // ✅ ปุ่ม Back กลับ
           icon: const Icon(Icons.arrow_back),
