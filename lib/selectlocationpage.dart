@@ -77,10 +77,10 @@ class _SelectLocationPageState extends State<SelectLocationPage> {
         title: const Text("เลือกตำแหน่งบนแผนที่"),
         centerTitle: true,
         actions: [
-          TextButton(
-            onPressed: _picked == null ? null : _confirmPick,
-            child: const Text("ใช้ตำแหน่งนี้", style: TextStyle(color: Colors.white)),
-          ),
+          // TextButton(
+          //   onPressed: _picked == null ? null : _confirmPick,
+          //   child: const Text("ใช้ตำแหน่งนี้", style: TextStyle(color: Colors.white)),
+          // ),
         ],
         backgroundColor: const Color.fromARGB(255, 129, 236, 132),
       ),

@@ -4,9 +4,11 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+// ✅ นำเข้าหน้า Login ให้เรียกได้จริง
 import 'loginuserpage.dart';
+
+// ถ้าคุณมีหน้า Shoppage จริง ให้คงไว้; ถ้าไม่มีให้คอมเมนต์สองบรรทัดนี้
 import 'shoppage.dart';
-import 'package:geolocator/geolocator.dart';
 
 class ShowLocationPage extends StatefulWidget {
   const ShowLocationPage({super.key});
@@ -19,7 +21,7 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
   final Completer<GoogleMapController> _mapCtrl =
       Completer<GoogleMapController>();
 
-  // ✅ ตัวอย่างข้อมูลร้าน: มี flag passed = ตรวจผ่านหรือไม่
+  // ตัวอย่างข้อมูลร้าน (passed = ผ่านการตรวจ)
   final List<_Shop> _allShops = const [
     _Shop(name: "สวนผักปลอดสาร A", pos: LatLng(18.7950, 98.9980), passed: true),
     _Shop(
@@ -43,21 +45,27 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
   int? _shopId;
   bool _loading = true;
 
-  // กล้องเริ่มต้น: โฟกัสเชียงใหม่โดยประมาณ
   static const _kInitialCam = CameraPosition(
     target: LatLng(18.7900, 98.9930),
     zoom: 12,
   );
 
+  String _query = "";
+  Timer? _debounce;
+
   @override
   void initState() {
     super.initState();
-    _visibleShops = _allShops.where((s) => s.passed).toList(); // แสดงเฉพาะที่ "ตรวจผ่าน"
+    _visibleShops = _allShops.where((s) => s.passed).toList();
     _loadShopId();
+    _searchCtrl.addListener(() {
+      if (mounted) setState(() {}); // อัปเดตปุ่มล้างในช่องค้นหา
+    });
   }
 
   Future<void> _loadShopId() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       _shopId = prefs.getInt('shop_id');
       _loading = false;
@@ -66,6 +74,7 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -81,30 +90,64 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
     }
   }
 
-  void _onSearch(String q) async {
-    final query = q.trim().toLowerCase();
+  Future<void> _applyFilterAndZoom({bool animateToFirstIfSingle = true}) async {
+    final q = _query.trim().toLowerCase();
+
     setState(() {
       _visibleShops = _allShops
           .where((s) => s.passed)
-          .where((s) => s.name.toLowerCase().contains(query))
+          .where((s) => s.name.toLowerCase().contains(q))
           .toList();
     });
-    await _fitAllMarkers();
+
+    final ctrl = await _mapCtrl.future;
+
+    if (_visibleShops.isEmpty) {
+      await ctrl.animateCamera(CameraUpdate.newCameraPosition(_kInitialCam));
+      return;
+    }
+
+    if (_visibleShops.length == 1 && animateToFirstIfSingle) {
+      await ctrl.animateCamera(
+        CameraUpdate.newLatLngZoom(_visibleShops.first.pos, 15),
+      );
+    } else {
+      await _fitAllMarkers();
+    }
+  }
+
+  void _onSearchChanged(String text) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 250), () async {
+      _query = text;
+      await _applyFilterAndZoom(animateToFirstIfSingle: false);
+    });
+  }
+
+  Future<void> _onSearchSubmitted(String text) async {
+    _debounce?.cancel();
+    _query = text;
+    await _applyFilterAndZoom(animateToFirstIfSingle: true);
+  }
+
+  Future<void> _clearSearch() async {
+    _debounce?.cancel();
+    _searchCtrl.clear();
+    _query = "";
+    await _applyFilterAndZoom(animateToFirstIfSingle: false);
   }
 
   Set<Marker> get _markers {
     return _visibleShops.map((s) {
       return Marker(
-        markerId: MarkerId('shop_${s.name}_${s.pos.latitude}_${s.pos.longitude}'),
+        markerId:
+            MarkerId('shop_${s.name}_${s.pos.latitude}_${s.pos.longitude}'),
         position: s.pos,
         infoWindow: InfoWindow(
           title: s.name,
           snippet: "แตะเพื่อเปิดเส้นทาง",
           onTap: () => _openGoogleMaps(s.pos),
         ),
-        onTap: () {
-          // แตะที่หมุดก็เปิดได้เช่นกัน (เผื่ออยากทำอย่างอื่นในอนาคต)
-        },
       );
     }).toSet();
   }
@@ -113,13 +156,26 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
     if (_visibleShops.isEmpty) return;
     final ctrl = await _mapCtrl.future;
 
-    final bounds = _computeBounds(_visibleShops.map((e) => e.pos).toList());
-    final cameraUpdate = CameraUpdate.newLatLngBounds(bounds, 80); // padding
-    await ctrl.animateCamera(cameraUpdate);
+    if (_visibleShops.length == 1) {
+      await ctrl.animateCamera(
+        CameraUpdate.newLatLngZoom(_visibleShops.first.pos, 15),
+      );
+      return;
+    }
+
+    try {
+      final bounds =
+          _computeBounds(_visibleShops.map((e) => e.pos).toList(), pad: 0.001);
+      final cameraUpdate = CameraUpdate.newLatLngBounds(bounds, 80);
+      await ctrl.animateCamera(cameraUpdate);
+    } catch (_) {
+      await ctrl.animateCamera(
+        CameraUpdate.newLatLngZoom(_visibleShops.first.pos, 15),
+      );
+    }
   }
 
-  LatLngBounds _computeBounds(List<LatLng> points) {
-    // ✅ ใช้จุดแรกเป็นค่าเริ่มต้น
+  LatLngBounds _computeBounds(List<LatLng> points, {double pad = 0}) {
     double south = points.first.latitude;
     double north = points.first.latitude;
     double west = points.first.longitude;
@@ -132,6 +188,15 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
       if (p.longitude > east) east = p.longitude;
     }
 
+    if ((north - south).abs() < 1e-9) {
+      north += pad;
+      south -= pad;
+    }
+    if ((east - west).abs() < 1e-9) {
+      east += pad;
+      west -= pad;
+    }
+
     return LatLngBounds(
       southwest: LatLng(south, west),
       northeast: LatLng(north, east),
@@ -140,6 +205,7 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
 
   @override
   Widget build(BuildContext context) {
+    // ✅ ปุ่มเข้าสู่ระบบ — ไปหน้า Login จริง แล้วรีเฟรชสถานะเมื่อกลับมา
     final loginButton = OutlinedButton(
       style: OutlinedButton.styleFrom(
         side: const BorderSide(color: Colors.black, width: 1.5),
@@ -151,7 +217,8 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
           context,
           MaterialPageRoute(builder: (_) => const Loginuserpage()),
         );
-        _loadShopId(); // refresh เมื่อกลับจากหน้า login
+        if (!mounted) return;
+        await _loadShopId(); // รีเฟรชแถบปุ่มด้านขวา
       },
       child: const Text(
         "เข้าสู่ระบบ",
@@ -166,7 +233,7 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
           context,
           MaterialPageRoute(builder: (_) => const Shoppage()),
         );
-        _loadShopId();
+        await _loadShopId();
       },
       icon: const Icon(Icons.person, color: Colors.black),
     );
@@ -175,7 +242,7 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
       appBar: AppBar(
         automaticallyImplyLeading: false,
         title: const Text(
-          "ร้านค้าผักปลอดสารพิษshowlocationpage.dart",
+          "ร้านค้าผักปลอดสารพิษ",
           style: TextStyle(fontSize: 24),
         ),
         backgroundColor: const Color.fromARGB(255, 129, 236, 132),
@@ -194,9 +261,8 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
           else
             Padding(
               padding: const EdgeInsets.only(right: 8),
-              child: (_shopId != null && _shopId! > 0)
-                  ? profileIcon
-                  : loginButton,
+              child:
+                  (_shopId != null && _shopId! > 0) ? profileIcon : loginButton,
             ),
         ],
         bottom: PreferredSize(
@@ -211,6 +277,13 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
                 decoration: InputDecoration(
                   hintText: "ค้นหาร้านที่ตรวจผ่าน...",
                   prefixIcon: const Icon(Icons.search),
+                  suffixIcon: (_searchCtrl.text.isNotEmpty)
+                      ? IconButton(
+                          tooltip: 'ล้าง',
+                          onPressed: _clearSearch,
+                          icon: const Icon(Icons.cancel_rounded),
+                        )
+                      : null,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 16),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(30),
@@ -219,7 +292,8 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
                   filled: true,
                 ),
                 textInputAction: TextInputAction.search,
-                onSubmitted: _onSearch,
+                onChanged: _onSearchChanged,
+                onSubmitted: _onSearchSubmitted,
               ),
             ),
           ),
@@ -228,7 +302,6 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
 
       body: Column(
         children: [
-          // 🔎 แผนที่จริง
           Expanded(
             flex: 3,
             child: Stack(
@@ -237,25 +310,30 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
                   initialCameraPosition: _kInitialCam,
                   mapType: MapType.normal,
                   markers: _markers,
-                  myLocationEnabled:
-                      false, // ถ้าจะเปิดตำแหน่งปัจจุบัน ให้ขอ permission ก่อน
+                  myLocationEnabled: false,
                   myLocationButtonEnabled: true,
                   zoomControlsEnabled: false,
                   onMapCreated: (c) async {
                     if (!_mapCtrl.isCompleted) _mapCtrl.complete(c);
-                    // ซูมเห็นทุกหมุดเมื่อโหลดแผนที่เสร็จ
                     await Future.delayed(const Duration(milliseconds: 300));
                     await _fitAllMarkers();
                   },
                 ),
-
-                // ปุ่มดูหมุดทั้งหมด
                 Positioned(
                   right: 12,
                   top: 12,
                   child: FloatingActionButton.extended(
                     heroTag: "fit_all",
-                    onPressed: _fitAllMarkers,
+                    onPressed: () async {
+                      if (_visibleShops.isEmpty) {
+                        final ctrl = await _mapCtrl.future;
+                        await ctrl.animateCamera(
+                          CameraUpdate.newCameraPosition(_kInitialCam),
+                        );
+                      } else {
+                        await _fitAllMarkers();
+                      }
+                    },
                     label: const Text("ดูหมุดทั้งหมด"),
                     icon: const Icon(Icons.center_focus_strong),
                   ),
@@ -264,7 +342,6 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
             ),
           ),
 
-          // 📃 รายการร้าน (เฉพาะที่ตรวจผ่าน + ตามผลค้นหา)
           Expanded(
             flex: 2,
             child: Container(
@@ -272,48 +349,52 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
                 color: Colors.white,
                 boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 5)],
               ),
-              child: ListView.separated(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                itemCount: _visibleShops.length,
-                separatorBuilder: (_, __) => const Divider(height: 16),
-                itemBuilder: (context, index) {
-                  final s = _visibleShops[index];
-                  return Row(
-                    children: [
-                      const Icon(Icons.verified, color: Colors.green, size: 18),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          s.name,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
+              child: (_visibleShops.isEmpty)
+                  ? const _EmptyResult()
+                  : ListView.separated(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
                       ),
-                      const SizedBox(width: 12),
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.green,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                        ),
-                        onPressed: () => _openGoogleMaps(s.pos),
-                        icon: const Icon(Icons.directions, color: Colors.white),
-                        label: const Text(
-                          "นำทาง",
-                          style: TextStyle(color: Colors.white),
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
+                      itemCount: _visibleShops.length,
+                      separatorBuilder: (_, __) => const Divider(height: 16),
+                      itemBuilder: (context, index) {
+                        final s = _visibleShops[index];
+                        return Row(
+                          children: [
+                            const Icon(Icons.verified,
+                                color: Colors.green, size: 18),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                s.name,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.green,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              onPressed: () => _openGoogleMaps(s.pos),
+                              icon: const Icon(Icons.directions,
+                                  color: Colors.white),
+                              label: const Text(
+                                "นำทาง",
+                                style: TextStyle(color: Colors.white),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
             ),
           ),
         ],
@@ -326,7 +407,7 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
 
 class _Shop {
   final String name;
-  final LatLng pos; // ✅ เก็บละติจูด+ลองจิจูดไว้ในตัวแปรเดียว
+  final LatLng pos;
   final bool passed;
 
   const _Shop({
@@ -334,4 +415,28 @@ class _Shop {
     required this.pos,
     required this.passed,
   });
+}
+
+class _EmptyResult extends StatelessWidget {
+  const _EmptyResult();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: const [
+            Icon(Icons.search_off_rounded, size: 42, color: Colors.black45),
+            SizedBox(height: 12),
+            Text(
+              "ไม่พบร้านที่ตรงกับคำค้นหา",
+              style: TextStyle(fontSize: 16, color: Colors.black54),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

@@ -6,20 +6,22 @@ import 'package:safevege/config/api_service.dart';
 class Appointmentpage extends StatefulWidget {
   const Appointmentpage({
     super.key,
-    this.shopId, // ✅ ใหม่: รับ shopId ทาง constructor
+    this.shopId,
     this.shopName = "ร้าน A",
     this.shopAddress = "บ้านเลขที่ 123 หมู่ 1 ต.ริมกก อ.เมือง จ.เชียงราย",
     this.lat,
     this.lng,
     this.veggies = const [],
+    this.dateInspection, // ใช้เป็นวันที่ใน path ของ API ใหม่
   });
 
-  final int? shopId; // ✅ ใหม่
+  final int? shopId;
   final String shopName;
   final String shopAddress;
   final double? lat;
   final double? lng;
   final List<String> veggies;
+  final String? dateInspection; // YYYY-MM-DD ที่มาจากหน้า admin
 
   @override
   State<Appointmentpage> createState() => _AppointmentpageState();
@@ -32,8 +34,12 @@ class _AppointmentpageState extends State<Appointmentpage> {
   int? _shopId;
   DateTime? _selectedDate;
 
+  // สำหรับแสดง
   List<String> _veggies = [];
-  List<int> _pendingRequestIds = [];
+
+  // วันที่ส่งตรวจของ "กลุ่มคำขอ" ที่จะใช้สำหรับนัด (ได้จาก API ใหม่นี้)
+  String? _groupDateInspection;       // YYYY-MM-DD
+  DateTime? _groupDateInspectionDate; // object ไว้เทียบ/โชว์
 
   @override
   void initState() {
@@ -42,17 +48,12 @@ class _AppointmentpageState extends State<Appointmentpage> {
   }
 
   Future<void> _bootstrap() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    setState(() { _loading = true; _error = null; });
     try {
       final prefs = await SharedPreferences.getInstance();
 
-      // ✅ ใช้ shopId จาก constructor ก่อน ถ้าไม่มีค่อยไปอ่านจาก SharedPreferences
       _shopId = widget.shopId ??
-          (prefs.getInt('shop_id') ??
-              int.tryParse(prefs.getString('shop_id') ?? ''));
+          (prefs.getInt('shop_id') ?? int.tryParse(prefs.getString('shop_id') ?? ''));
 
       if (_shopId == null || _shopId! <= 0) {
         setState(() {
@@ -62,24 +63,43 @@ class _AppointmentpageState extends State<Appointmentpage> {
         return;
       }
 
-      await _fetchRequestsByShopId(_shopId!);
+      // 1) ดึงรายชื่อผัก pending ไว้โชว์ (หน้านี้โชว์ประกอบ)
+      await _fetchVeggiesByShopId(_shopId!);
 
-      // ถ้ามี veggies ที่ส่งมาจากหน้าเดิม ให้รวมเข้ากับที่โหลดได้ (กันกรณี API ยังว่าง)
+      // รวมกับที่ส่งมาจากหน้าก่อน (กันกรณี API ยังว่าง)
       if (widget.veggies.isNotEmpty) {
         final s = {..._veggies, ...widget.veggies};
         _veggies = s.toList()..sort();
       }
 
+      // 2) ใช้ widget.dateInspection เป็นวันที่ใน path; ถ้าไม่มี -> ใช้ "วันนี้"
+      final dateYMD = _pickYmd(widget.dateInspection);
+
+      // 3) ดึงกลุ่มตามวันที่จาก API เส้นใหม่: /requests/grouped-by-date/{shopId}/{date}
+      await _fetchGroupDateFor(_shopId!, dateYMD);
+
       setState(() => _loading = false);
     } catch (e) {
-      setState(() {
-        _error = 'เกิดข้อผิดพลาด: $e';
-        _loading = false;
-      });
+      setState(() { _error = 'เกิดข้อผิดพลาด: $e'; _loading = false; });
     }
   }
 
-  Future<void> _fetchRequestsByShopId(int id) async {
+  /// เลือก YYYY-MM-DD จากสตริงที่ส่งมา (ถ้า null/ว่าง ใช้วันนี้)
+  String _pickYmd(String? raw) {
+    String ymd;
+    if (raw != null && raw.trim().isNotEmpty) {
+      ymd = _toYmd(raw)!;
+    } else {
+      final now = DateTime.now();
+      ymd = "${now.year.toString().padLeft(4,'0')}-"
+            "${now.month.toString().padLeft(2,'0')}-"
+            "${now.day.toString().padLeft(2,'0')}";
+    }
+    return ymd;
+  }
+
+  /// ดึง "รายชื่อผักที่ยัง pending" เพียงเพื่อแสดงผล (จาก /requests/shop/{id})
+  Future<void> _fetchVeggiesByShopId(int id) async {
     final res = await ApiService.dio.get('/requests/shop/$id');
 
     final List dataList;
@@ -92,29 +112,59 @@ class _AppointmentpageState extends State<Appointmentpage> {
     }
 
     final Set<String> vegSet = {};
-    final List<int> pendingIds = [];
-
-    for (final e in dataList.whereType<Map<String, dynamic>>()) {
-      final status = (e['status'] ?? '').toString().toLowerCase();
+    for (final e in dataList.whereType<Map>()) {
+      final m = e.map((k, v) => MapEntry(k.toString(), v));
+      final status = (m['status'] ?? '').toString().toLowerCase();
       if (status == 'pending') {
-        final name =
-            (e['vegeName'] ?? e['req_vegename'] ?? '').toString().trim();
+        final name = (m['vegeName'] ?? m['req_vegename'] ?? '').toString().trim();
         if (name.isNotEmpty) vegSet.add(name);
-
-        final idAny = e['id'];
-        final reqId = idAny is int ? idAny : int.tryParse('$idAny');
-        if (reqId != null) pendingIds.add(reqId);
       }
     }
 
     _veggies = vegSet.toList()..sort();
-    _pendingRequestIds = pendingIds;
+  }
+
+  /// ✅ เส้นใหม่: GET /requests/grouped-by-date/{shopId}/{dateYMD}
+  /// โครงสร้างคาดหวัง: { date: 'YYYY-MM-DD' | dateInspection: 'YYYY-MM-DD', requests: [ ... ] }
+  /// - บันทึก _groupDateInspection = วันที่จาก response (fallback เป็น dateYMD ที่ส่งไป)
+  Future<void> _fetchGroupDateFor(int shopId, String dateYMD) async {
+    final res = await ApiService.dio.get('/requests/grouped-by-date/$shopId/$dateYMD');
+
+    // รองรับ {data:{...}} หรือ {...} ตรง ๆ
+    final raw = (res.data is Map && res.data['data'] != null)
+        ? res.data['data']
+        : res.data;
+
+    final gotDate = (raw['date'] ?? raw['dateInspection'] ?? dateYMD).toString().trim();
+
+    _groupDateInspection = _toYmd(gotDate) ?? dateYMD;
+    _groupDateInspectionDate = DateTime.tryParse(_groupDateInspection!);
+
+    // ถ้าหน้านี้ต้องใช้รายการ requests จากกลุ่มเพื่ออย่างอื่น
+    // สามารถอ่านได้จาก raw['requests'] (ไม่จำเป็นต้องใช้งานใน UI ตอนนี้)
+  }
+
+  /// แปลงสตริงวันที่ให้ได้รูปแบบ YYYY-MM-DD
+  String? _toYmd(String s) {
+    final t = s.trim();
+    final re = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+    if (re.hasMatch(t)) return t;
+
+    if (t.length >= 10 && RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(t.substring(0, 10))) {
+      return t.substring(0, 10);
+    }
+
+    final dt = DateTime.tryParse(t);
+    if (dt != null) {
+      return '${dt.year.toString().padLeft(4, '0')}-'
+          '${dt.month.toString().padLeft(2, '0')}-'
+          '${dt.day.toString().padLeft(2, '0')}';
+    }
+    return null;
   }
 
   Future<void> _openGoogleMaps(double lat, double lng) async {
-    final url = Uri.parse(
-      "https://www.google.com/maps/dir/?api=1&destination=$lat,$lng",
-    );
+    final url = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$lat,$lng");
     if (await canLaunchUrl(url)) {
       await launchUrl(url, mode: LaunchMode.externalApplication);
     } else {
@@ -136,9 +186,9 @@ class _AppointmentpageState extends State<Appointmentpage> {
           .showSnackBar(const SnackBar(content: Text("ไม่พบ shop_id")));
       return;
     }
-    if (_pendingRequestIds.isEmpty) {
+    if (_groupDateInspection == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("ไม่พบบันทึกรอตรวจของร้านนี้")),
+        const SnackBar(content: Text("ไม่พบ dateInspection ของกลุ่มคำขอ")),
       );
       return;
     }
@@ -149,24 +199,20 @@ class _AppointmentpageState extends State<Appointmentpage> {
         "${_selectedDate!.day.toString().padLeft(2, '0')}";
 
     try {
-      await ApiService.dio.post(
-        '/requests/appointment',
+      await ApiService.dio.put(
+        '/requests/appointment-group',
         data: {
-          "shop_id": _shopId,
-          "appointmentDay": dateIso,
-          "request_ids": _pendingRequestIds,
+          "shopId": _shopId,
+          "dateInspection": _groupDateInspection, // กลุ่มจาก API ใหม่
+          "appointmentDay": dateIso,              // วันที่คุณเลือกในปฏิทิน
         },
       );
     } catch (e) {
-      // fallback แบบ patch ทีละคำขอ
-      for (final id in _pendingRequestIds) {
-        try {
-          await ApiService.dio.patch(
-            '/requests/$id',
-            data: {"appointmentDay": dateIso},
-          );
-        } catch (_) {}
-      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text("นัดวันไม่สำเร็จ: $e")),
+      );
+      return;
     }
 
     if (!mounted) return;
@@ -175,7 +221,7 @@ class _AppointmentpageState extends State<Appointmentpage> {
         "${_selectedDate!.month.toString().padLeft(2, '0')}/"
         "${_selectedDate!.year}";
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text("กำหนดวันตรวจ: $dateStr เรียบร้อย")),
+      SnackBar(content: Text("กำหนดวันตรวจ: $dateStr เรียบร้อย (กลุ่ม ${_groupDateInspection!})")),
     );
 
     Navigator.pop(context, true);
@@ -188,10 +234,7 @@ class _AppointmentpageState extends State<Appointmentpage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          "นัดวันตรวจappointmentpage.dart",
-          style: TextStyle(fontSize: 24),
-        ),
+        title: const Text("นัดวันตรวจappointmentpage.dart", style: TextStyle(fontSize: 24)),
         backgroundColor: const Color.fromARGB(255, 129, 236, 132),
         centerTitle: true,
         actions: [
@@ -212,16 +255,9 @@ class _AppointmentpageState extends State<Appointmentpage> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            _error!,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(color: Colors.red),
-                          ),
+                          Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.red)),
                           const SizedBox(height: 10),
-                          OutlinedButton(
-                            onPressed: _bootstrap,
-                            child: const Text('ลองใหม่'),
-                          ),
+                          OutlinedButton(onPressed: _bootstrap, child: const Text('ลองใหม่')),
                         ],
                       ),
                     ),
@@ -230,80 +266,39 @@ class _AppointmentpageState extends State<Appointmentpage> {
                     padding: const EdgeInsets.all(12),
                     child: Column(
                       children: [
+                        // ===== ข้อมูลร้าน =====
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: lightBg,
-                            borderRadius: BorderRadius.circular(16),
-                          ),
+                          decoration: BoxDecoration(color: lightBg, borderRadius: BorderRadius.circular(16)),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              const Text(
-                                "ข้อมูลร้านที่ส่งคำขอ",
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 20,
-                                ),
-                              ),
+                              const Text("ข้อมูลร้านที่ส่งคำขอ", style: TextStyle(fontWeight: FontWeight.w700, fontSize: 20)),
                               const SizedBox(height: 10),
-                              Text(
-                                "ชื่อร้าน: ${widget.shopName}",
-                                style: const TextStyle(fontSize: 18),
-                              ),
+                              Text("ชื่อร้าน: ${widget.shopName}", style: const TextStyle(fontSize: 18)),
                               const SizedBox(height: 6),
-                              Text(
-                                "ที่อยู่: ${widget.shopAddress}",
-                                style: const TextStyle(fontSize: 18),
-                              ),
+                              Text("ที่อยู่: ${widget.shopAddress}", style: const TextStyle(fontSize: 18)),
                               const SizedBox(height: 6),
                               if (widget.lat != null && widget.lng != null)
                                 ElevatedButton.icon(
-                                  onPressed: () =>
-                                      _openGoogleMaps(widget.lat!, widget.lng!),
+                                  onPressed: () => _openGoogleMaps(widget.lat!, widget.lng!),
                                   icon: const Icon(Icons.map, color: Colors.white),
-                                  label: const Text(
-                                    "เปิดแผนที่นำทาง",
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 16,
-                                    ),
-                                  ),
+                                  label: const Text("เปิดแผนที่นำทาง", style: TextStyle(color: Colors.white, fontSize: 16)),
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: Colors.blue,
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 14,
-                                      horizontal: 20,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
+                                    padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                                     elevation: 2,
                                   ),
                                 )
                               else
-                                const Text(
-                                  "พิกัดแนบ: -",
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    color: Colors.black87,
-                                  ),
-                                ),
+                                const Text("พิกัดแนบ: -", style: TextStyle(fontSize: 16, color: Colors.black87)),
                               const SizedBox(height: 10),
-                              const Text(
-                                "ผักที่ส่งตรวจ:",
-                                style: TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
+                              const Text("ผักที่ส่งตรวจ:", style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
                               const SizedBox(height: 6),
                               if (_veggies.isEmpty)
-                                const Text(
-                                  "— ไม่พบผักสถานะรอตรวจ —",
-                                  style: TextStyle(fontSize: 16),
-                                )
+                                const Text("— ไม่พบผักสถานะรอตรวจ —", style: TextStyle(fontSize: 16))
                               else
                                 Wrap(
                                   spacing: 8,
@@ -311,25 +306,13 @@ class _AppointmentpageState extends State<Appointmentpage> {
                                   children: _veggies
                                       .map(
                                         (v) => Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                            vertical: 6,
-                                          ),
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                           decoration: BoxDecoration(
                                             color: Colors.white,
-                                            borderRadius:
-                                                BorderRadius.circular(10),
-                                            border: Border.all(
-                                              color: Colors.green.shade200,
-                                            ),
+                                            borderRadius: BorderRadius.circular(10),
+                                            border: Border.all(color: Colors.green.shade200),
                                           ),
-                                          child: Text(
-                                            v,
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w600,
-                                              fontSize: 18,
-                                            ),
-                                          ),
+                                          child: Text(v, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 18)),
                                         ),
                                       )
                                       .toList(),
@@ -337,66 +320,48 @@ class _AppointmentpageState extends State<Appointmentpage> {
                             ],
                           ),
                         ),
+
                         const SizedBox(height: 12),
+
+                        // ===== เลือกวันตรวจ + แสดง group dateInspection =====
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: lightBg,
-                            borderRadius: BorderRadius.circular(16),
-                          ),
+                          decoration: BoxDecoration(color: lightBg, borderRadius: BorderRadius.circular(16)),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              const Text(
-                                "เลือกวันตรวจ",
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 16,
-                                ),
+                              const Text("เลือกวันตรวจ", style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  const Text("กลุ่มคำขอ (dateInspection): ", style: TextStyle(color: Colors.black54, fontSize: 13)),
+                                  Text(_groupDateInspection ?? "-", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                                ],
                               ),
                               const SizedBox(height: 6),
-                              const Text(
-                                "เลือกวันตั้งแต่วันนี้ไปจนถึงภายใน 1 ปี",
-                                style: TextStyle(
-                                  color: Colors.black54,
-                                  fontSize: 13,
-                                ),
-                              ),
+                              const Text("เลือกวันตั้งแต่วันนี้ไปจนถึงภายใน 1 ปี", style: TextStyle(color: Colors.black54, fontSize: 13)),
                               const SizedBox(height: 10),
                               Card(
                                 elevation: 1.5,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                                 child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 6,
-                                    horizontal: 6,
-                                  ),
+                                  padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
                                   child: Theme(
                                     data: Theme.of(context).copyWith(
-                                      colorScheme: Theme.of(context)
-                                          .colorScheme
-                                          .copyWith(
+                                      colorScheme: Theme.of(context).colorScheme.copyWith(
                                             primary: primary,
                                             onPrimary: Colors.white,
                                             surface: Colors.white,
                                             onSurface: Colors.black87,
                                           ),
-                                      datePickerTheme:
-                                          const DatePickerThemeData(
-                                        backgroundColor: Colors.white,
-                                      ),
+                                      datePickerTheme: const DatePickerThemeData(backgroundColor: Colors.white),
                                     ),
                                     child: CalendarDatePicker(
                                       initialDate: DateTime.now(),
                                       firstDate: DateTime.now(),
-                                      lastDate: DateTime.now().add(
-                                        const Duration(days: 365),
-                                      ),
-                                      onDateChanged: (d) =>
-                                          setState(() => _selectedDate = d),
+                                      lastDate: DateTime.now().add(const Duration(days: 365)),
+                                      onDateChanged: (d) => setState(() => _selectedDate = d),
                                     ),
                                   ),
                                 ),
@@ -408,25 +373,16 @@ class _AppointmentpageState extends State<Appointmentpage> {
                                   onPressed: _submit,
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: primary,
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 14,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
+                                    padding: const EdgeInsets.symmetric(vertical: 14),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                   ),
-                                  child: const Text(
-                                    "กำหนดวันตรวจ",
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 16,
-                                    ),
-                                  ),
+                                  child: const Text("กำหนดวันตรวจ", style: TextStyle(color: Colors.white, fontSize: 16)),
                                 ),
                               ),
                             ],
                           ),
                         ),
+
                         const SizedBox(height: 8),
                       ],
                     ),

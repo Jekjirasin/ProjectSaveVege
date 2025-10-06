@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:safevege/config/api_service.dart';
+import 'package:dio/dio.dart';
 
 import 'requestpage.dart';
-import 'certificatepage.dart';
+import 'certificatepage.dart'; // เผื่อใช้
 import 'shopeditpage.dart';
 
 class Shoppage extends StatefulWidget {
@@ -17,8 +18,8 @@ class _ShoppageState extends State<Shoppage> {
   int? _shopId;
 
   Shop? _shop;
-  bool _loading = true;
-  bool _fetching = false;
+  bool _loading = true;   // โหลด shop_id ครั้งแรก
+  bool _fetching = false; // กำลังเรียก API
   String? _error;
 
   // กลุ่มคำขอ แยกตาม "วันที่ส่งตรวจ"
@@ -33,7 +34,7 @@ class _ShoppageState extends State<Shoppage> {
   Future<void> _init() async {
     await _loadShopId();
     if (_shopId != null && _shopId! > 0) {
-      await Future.wait([_fetchShop(), _fetchGroupedRequests()]);
+      await Future.wait([_fetchShop(), _fetchGroupedFromApi()]);
     }
   }
 
@@ -44,6 +45,11 @@ class _ShoppageState extends State<Shoppage> {
       _shopId = id;
       _loading = false;
     });
+  }
+
+  Map<String, dynamic> _asStringKeyMap(Object? obj) {
+    if (obj is Map) return obj.map((k, v) => MapEntry(k.toString(), v));
+    return <String, dynamic>{};
   }
 
   Future<void> _fetchShop() async {
@@ -57,14 +63,13 @@ class _ShoppageState extends State<Shoppage> {
       final res = await ApiService.dio.get('/shops/$_shopId');
       final data = res.data;
 
-      // ให้เป็น non-nullable Map<String,dynamic> เสมอ
       Map<String, dynamic> shopMap = {};
       if (data is Map) {
-        final root = Map<String, dynamic>.from(data as Map);
+        final root = _asStringKeyMap(data);
         if (root['data'] is Map) {
-          shopMap = Map<String, dynamic>.from(root['data'] as Map);
+          shopMap = _asStringKeyMap(root['data']);
         } else if (root['shop'] is Map) {
-          shopMap = Map<String, dynamic>.from(root['shop'] as Map);
+          shopMap = _asStringKeyMap(root['shop']);
         } else {
           shopMap = root;
         }
@@ -82,8 +87,8 @@ class _ShoppageState extends State<Shoppage> {
     }
   }
 
-  /// โหลดกลุ่มคำขอ แยกตาม "วันที่ส่งตรวจ"
-  Future<void> _fetchGroupedRequests() async {
+  /// ดึงรายชื่อผักจาก /requests/grouped-by-date/{shop_id}
+  Future<void> _fetchGroupedFromApi() async {
     if (_shopId == null || _shopId! <= 0) return;
 
     setState(() {
@@ -92,27 +97,93 @@ class _ShoppageState extends State<Shoppage> {
     });
 
     try {
-      // 1) ใช้ endpoint แบบกลุ่มโดยตรง
-      final res = await ApiService.dio.get(
-        '/requests/grouped-by-date',
-        queryParameters: {'shop_id': _shopId},
-      );
-      final parsed = _parseGroups(res.data);
-
-      if (parsed.isEmpty) {
-        // 2) fallback: ดึงทั้งหมดแล้วจัดกลุ่มเอง
-        final fallbackGroups = await _fetchAndGroupLocally();
-        _applyGroupsSorted(fallbackGroups);
+      debugPrint('GET ${ApiService.dio.options.baseUrl}requests/grouped-by-date/$_shopId');
+      final res = await ApiService.dio.get('/requests/grouped-by-date/${_shopId}');
+      final groups = _parseGroupsFromGroupedApi(res.data, filterShopId: _shopId);
+      _applyGroupsSorted(groups);
+    } on DioException catch (e) {
+      // กันพลาด: ถ้า 404 ให้ fallback ไป /requests/all (ซึ่งโครงเดียวกันในโปรเจกต์นี้)
+      if (e.response?.statusCode == 404) {
+        try {
+          debugPrint('GET ${ApiService.dio.options.baseUrl}requests/all (fallback)');
+          final res2 = await ApiService.dio.get('/requests/all');
+          final groups2 = _parseGroupsFromGroupedApi(res2.data, filterShopId: _shopId);
+          _applyGroupsSorted(groups2);
+        } catch (e2) {
+          setState(() => _error = 'โหลดรายการผักไม่สำเร็จ (fallback): $e2');
+        }
       } else {
-        _applyGroupsSorted(parsed);
+        setState(() => _error = 'โหลดรายการผักไม่สำเร็จ: ${e.message}');
       }
-    } catch (_) {
-      // 3) ถ้าล้มเหลว ➜ fallback
-      final fallbackGroups = await _fetchAndGroupLocally();
-      _applyGroupsSorted(fallbackGroups);
+    } catch (e) {
+      setState(() => _error = 'โหลดรายการผักไม่สำเร็จ: $e');
     } finally {
       if (mounted) setState(() => _fetching = false);
     }
+  }
+
+  /// แปลงข้อมูลจากรูป:
+  /// [
+  ///   { "dateInspection": "YYYY-MM-DD", "requests": [ { id, shop:{...}, vegeName, appointmentDay, status, ... }, ... ] },
+  ///   ...
+  /// ]
+  List<RequestGroup> _parseGroupsFromGroupedApi(dynamic data, {int? filterShopId}) {
+    final List<RequestGroup> out = [];
+
+    if (data is! List) return out;
+
+    for (final e in data.whereType<Map>()) {
+      final m = _asStringKeyMap(e);
+      final dateKey = (m['dateInspection'] ?? '').toString().trim();
+
+      final reqs = (m['requests'] is List) ? (m['requests'] as List) : const [];
+      final items = <RequestItem>[];
+
+      for (final r in reqs.whereType<Map>()) {
+        final rm = _asStringKeyMap(r);
+
+        // กรอง shop_id ให้ตรงร้านนี้
+        int? sid;
+        if (rm['shop'] is Map) {
+          final shopMap = _asStringKeyMap(rm['shop']);
+          final rawId = shopMap['id'] ?? shopMap['shop_id'];
+          sid = (rawId is int) ? rawId : int.tryParse('$rawId');
+        }
+        sid ??= (rm['shop_id'] is int) ? rm['shop_id'] as int : int.tryParse('${rm['shop_id']}');
+
+        if (filterShopId != null && sid != filterShopId) {
+          continue; // ข้ามร้านอื่น
+        }
+
+        items.add(
+          RequestItem(
+            id: (rm['id'] is int) ? rm['id'] as int : (int.tryParse('${rm['id']}') ?? 0),
+            shopId: sid,
+            vegeName: (rm['vegeName'] ?? '').toString().trim(),
+            status: (rm['status'] ?? 'pending').toString().toLowerCase(),
+            appointmentDay: (rm['appointmentDay']?.toString().isNotEmpty == true)
+                ? rm['appointmentDay'].toString()
+                : null,
+            dateInspection: (rm['dateInspection'] ?? dateKey).toString(),
+          ),
+        );
+      }
+
+      if (items.isEmpty) continue;
+
+      final pending = items.where((x) => x.status == 'pending').toList();
+      final passed  = items.where((x) => x.status == 'passed').toList();
+      if (pending.isEmpty && passed.isEmpty) {
+        // ถ้า backend ใช้สถานะอื่น ๆ ให้ถือเป็น pending ไว้ก่อน
+        final assumedPending = items.where((x) => x.status != 'passed').toList();
+        if (assumedPending.isEmpty) continue;
+        out.add(RequestGroup(dateKey, pending: assumedPending, passed: const []));
+      } else {
+        out.add(RequestGroup(dateKey, pending: pending, passed: passed));
+      }
+    }
+
+    return out;
   }
 
   void _applyGroupsSorted(List<RequestGroup> groups) {
@@ -127,193 +198,8 @@ class _ShoppageState extends State<Shoppage> {
     setState(() => _groups = groups);
   }
 
-  /// fallback: ดึงคำขอของร้าน แล้วจัดกลุ่มตาม dateInspection (หรือ created_at ถ้ามี)
-  Future<List<RequestGroup>> _fetchAndGroupLocally() async {
-    List<dynamic> arr = [];
-
-    try {
-      final r2 = await ApiService.dio.get('/requests/shop/$_shopId');
-      arr = _extractList(r2.data);
-    } catch (_) {
-      final r3 =
-          await ApiService.dio.get('/requests', queryParameters: {'shop_id': _shopId});
-      arr = _extractList(r3.data);
-    }
-
-    final items = arr
-        .whereType<Map>()
-        .map((m) => RequestItem.fromMap(Map<String, dynamic>.from(m)))
-        .toList();
-
-    // กรอง shop_id ให้ตรงร้านนี้ (กันข้อมูลปะปน)
-    final sid = _shopId;
-    final filtered = (sid == null)
-        ? items
-        : items.where((it) => it.shopId == null || it.shopId == sid).toList();
-
-    // group by "วันที่ส่งตรวจ" => ใช้ dateInspection (หรือ createdAt ถ้ามี)
-    final Map<String, List<RequestItem>> byDate = {};
-    for (final it in filtered) {
-      final dateKey = it.dateInspection ?? 'ไม่ระบุวัน';
-      byDate.putIfAbsent(dateKey, () => []);
-      byDate[dateKey]!.add(it);
-    }
-
-    final List<RequestGroup> groups = [];
-    for (final entry in byDate.entries) {
-      final all = entry.value;
-      final pending = all.where((e) => e.status == 'pending').toList();
-      final passed = all.where((e) => e.status == 'passed').toList();
-      if (pending.isEmpty && passed.isEmpty) continue;
-      groups.add(RequestGroup(entry.key, pending: pending, passed: passed));
-    }
-    return groups;
-  }
-
-  List<dynamic> _extractList(dynamic data) {
-    if (data is List) return data;
-    if (data is Map && data['data'] is List) return data['data'] as List;
-    return const [];
-  }
-
-  /// แปลงผลจาก /requests/grouped-by-date ให้ยืดหยุ่น และกรองเฉพาะ shop_id ปัจจุบัน
-  List<RequestGroup> _parseGroups(dynamic data) {
-    final List<RequestGroup> out = [];
-    final sid = _shopId;
-
-    // A) รูป List<group>
-    if (data is List) {
-      for (final e in data.whereType<Map>()) {
-        final m = Map<String, dynamic>.from(e);
-        final dateRaw = _pickFirst(m, const [
-          'date',
-          'dateInspection',
-          'submittedDate',
-          'submissionDate',
-          'createdDate',
-          'day',
-          'created_at',
-          'createdAt',
-        ])?.toString();
-
-        final pendingArr = m['pending'];
-        final passedArr = m['passed'];
-        final reqArr = m['requests'] ?? m['items'];
-
-        List<RequestItem> pending = [];
-        List<RequestItem> passed = [];
-
-        if (pendingArr is List || passedArr is List) {
-          if (pendingArr is List) {
-            pending = pendingArr
-                .whereType<Map>()
-                .map((mm) => RequestItem.fromMap(
-                      Map<String, dynamic>.from(mm),
-                      defaultStatus: 'pending',
-                    ))
-                .toList();
-          }
-          if (passedArr is List) {
-            passed = passedArr
-                .whereType<Map>()
-                .map((mm) => RequestItem.fromMap(
-                      Map<String, dynamic>.from(mm),
-                      defaultStatus: 'passed',
-                    ))
-                .toList();
-          }
-        } else if (reqArr is List) {
-          final all = reqArr
-              .whereType<Map>()
-              .map((mm) => RequestItem.fromMap(Map<String, dynamic>.from(mm)))
-              .toList();
-          pending = all.where((r) => r.status == 'pending').toList();
-          passed = all.where((r) => r.status == 'passed').toList();
-        }
-
-        // ✅ กรองเฉพาะ shop_id ปัจจุบัน
-        if (sid != null) {
-          pending = pending.where((r) => r.shopId == sid).toList();
-          passed  = passed .where((r) => r.shopId == sid).toList();
-        }
-
-        if (pending.isEmpty && passed.isEmpty) continue;
-        out.add(RequestGroup(dateRaw, pending: pending, passed: passed));
-      }
-      return out;
-    }
-
-    // B) รูป Map keyed-by-date
-    if (data is Map) {
-      final mm = Map<dynamic, dynamic>.from(data);
-      for (final entry in mm.entries) {
-        final dateKey = '${entry.key}';
-        final val = entry.value;
-
-        List<RequestItem> pending = [];
-        List<RequestItem> passed = [];
-
-        if (val is List) {
-          final all = val
-              .whereType<Map>()
-              .map((mm) => RequestItem.fromMap(Map<String, dynamic>.from(mm)))
-              .toList();
-          pending = all.where((r) => r.status == 'pending').toList();
-          passed = all.where((r) => r.status == 'passed').toList();
-        } else if (val is Map) {
-          final vmap = Map<String, dynamic>.from(val);
-          if (vmap['pending'] is List) {
-            pending = (vmap['pending'] as List)
-                .whereType<Map>()
-                .map((mm) => RequestItem.fromMap(
-                      Map<String, dynamic>.from(mm),
-                      defaultStatus: 'pending',
-                    ))
-                .toList();
-          }
-          if (vmap['passed'] is List) {
-            passed = (vmap['passed'] as List)
-                .whereType<Map>()
-                .map((mm) => RequestItem.fromMap(
-                      Map<String, dynamic>.from(mm),
-                      defaultStatus: 'passed',
-                    ))
-                .toList();
-          }
-          if (pending.isEmpty && passed.isEmpty && vmap['requests'] is List) {
-            final all = (vmap['requests'] as List)
-                .whereType<Map>()
-                .map((mm) => RequestItem.fromMap(Map<String, dynamic>.from(mm)))
-                .toList();
-            pending = all.where((r) => r.status == 'pending').toList();
-            passed = all.where((r) => r.status == 'passed').toList();
-          }
-        }
-
-        // ✅ กรองเฉพาะ shop_id ปัจจุบัน
-        if (sid != null) {
-          pending = pending.where((r) => r.shopId == sid).toList();
-          passed  = passed .where((r) => r.shopId == sid).toList();
-        }
-
-        if (pending.isEmpty && passed.isEmpty) continue;
-        out.add(RequestGroup(dateKey, pending: pending, passed: passed));
-      }
-      return out;
-    }
-
-    return out;
-  }
-
-  dynamic _pickFirst(Map<String, dynamic> m, List<String> keys) {
-    for (final k in keys) {
-      if (m[k] != null) return m[k];
-    }
-    return null;
-  }
-
   Future<void> _refreshAll() async {
-    await Future.wait([_fetchShop(), _fetchGroupedRequests()]);
+    await Future.wait([_fetchShop(), _fetchGroupedFromApi()]);
   }
 
   // ---------------- UI ----------------
@@ -345,7 +231,10 @@ class _ShoppageState extends State<Shoppage> {
                 ElevatedButton(
                   onPressed: () {
                     Navigator.pushNamedAndRemoveUntil(
-                        context, '/loginuserpage', (route) => false);
+                      context,
+                      '/loginuserpage',
+                      (route) => false,
+                    );
                   },
                   child: const Text("ไปหน้าเข้าสู่ระบบ"),
                 ),
@@ -358,7 +247,11 @@ class _ShoppageState extends State<Shoppage> {
 
     return WillPopScope(
       onWillPop: () async {
-        Navigator.pushNamedAndRemoveUntil(context, '/showlocation', (route) => false);
+        Navigator.pushNamedAndRemoveUntil(
+          context,
+          '/showlocation',
+          (route) => false,
+        );
         return false;
       },
       child: Scaffold(
@@ -436,8 +329,7 @@ class _ShoppageState extends State<Shoppage> {
                             side: const BorderSide(color: Colors.grey),
                             backgroundColor: Colors.white,
                           ),
-                          child:
-                              const Text("แก้ไขข้อมูล", style: TextStyle(color: Colors.black)),
+                          child: const Text("แก้ไขข้อมูล", style: TextStyle(color: Colors.black)),
                         ),
                       ),
                     ],
@@ -449,27 +341,33 @@ class _ShoppageState extends State<Shoppage> {
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.push(
+                    onPressed: () async {
+                      final bool? refreshed = await Navigator.push<bool>(
                         context,
                         MaterialPageRoute(builder: (_) => const Requestpage()),
                       );
+
+                      if (refreshed == true && mounted) {
+                        await _refreshAll();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('รีเฟรชข้อมูลล่าสุดแล้ว')),
+                        );
+                      }
                     },
                     style: ElevatedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       backgroundColor: const Color(0xFF47A7F5),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
-                    child: const Text("ส่งคำขอตรวจ",
-                        style: TextStyle(fontSize: 16, color: Colors.white)),
+                    child: const Text("ส่งคำขอตรวจ", style: TextStyle(fontSize: 16, color: Colors.white)),
                   ),
                 ),
+
                 const SizedBox(height: 12),
 
-                // SECTION: แสดง "เหมือนเดิม" แต่แยกตาม "วันที่ส่งตรวจ"
+                // SECTION: แสดง “กลุ่มตามวันที่ส่งตรวจ”
                 ..._buildGroupedSections(context),
+
                 const SizedBox(height: 20),
               ],
             ),
@@ -488,10 +386,7 @@ class _ShoppageState extends State<Shoppage> {
         Container(
           width: double.infinity,
           padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: lightBg,
-            borderRadius: BorderRadius.circular(16),
-          ),
+          decoration: BoxDecoration(color: lightBg, borderRadius: BorderRadius.circular(16)),
           child: const Text("— ยังไม่มีคำขอที่ส่งเข้ามา —"),
         ),
       ];
@@ -503,10 +398,7 @@ class _ShoppageState extends State<Shoppage> {
         width: double.infinity,
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: lightBg,
-          borderRadius: BorderRadius.circular(16),
-        ),
+        decoration: BoxDecoration(color: lightBg, borderRadius: BorderRadius.circular(16)),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -517,18 +409,14 @@ class _ShoppageState extends State<Shoppage> {
                 const SizedBox(width: 8),
                 Text(
                   "วันที่ส่งตรวจ: ${g.displayDate}",
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 ),
               ],
             ),
             const SizedBox(height: 12),
 
-            // ผักที่รอตรวจ (ชื่อซ้าย / ป้ายสถานะขวา)
-            const Text("ผักที่รอตรวจ",
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+            // ผักที่รอตรวจ
+            const Text("ผักที่รอตรวจ", style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
             const SizedBox(height: 8),
             if (g.pending.isEmpty)
               const Text("— ไม่มี —", style: TextStyle(fontSize: 16))
@@ -539,7 +427,7 @@ class _ShoppageState extends State<Shoppage> {
                       (e) => Padding(
                         padding: const EdgeInsets.only(bottom: 8.0),
                         child: _StatusRow(
-                          label: e.vegeName,
+                          label: (e.vegeName.trim().isEmpty) ? '— ไม่ระบุชื่อผัก —' : e.vegeName,
                           badgeText: "รอตรวจ",
                           badgeColor: const Color(0xFFFFD54F),
                           badgeTextColor: Colors.black,
@@ -554,10 +442,7 @@ class _ShoppageState extends State<Shoppage> {
             Row(
               children: [
                 const Expanded(
-                  child: Text(
-                    "วันนัดตรวจ",
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
+                  child: Text("วันนัดตรวจ", style: TextStyle(fontWeight: FontWeight.w700)),
                 ),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -572,9 +457,8 @@ class _ShoppageState extends State<Shoppage> {
             ),
             const SizedBox(height: 12),
 
-            // ผักที่ตรวจผ่าน (ชื่อซ้าย / ป้ายสถานะขวา)
-            const Text("ผักที่ตรวจผ่าน",
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+            // ผักที่ตรวจผ่าน
+            const Text("ผักที่ตรวจผ่าน", style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
             const SizedBox(height: 8),
             if (g.passed.isEmpty)
               const Text("— ไม่มี —", style: TextStyle(fontSize: 16))
@@ -585,7 +469,7 @@ class _ShoppageState extends State<Shoppage> {
                       (e) => Padding(
                         padding: const EdgeInsets.only(bottom: 8.0),
                         child: _StatusRow(
-                          label: e.vegeName,
+                          label: (e.vegeName.trim().isEmpty) ? '— ไม่ระบุชื่อผัก —' : e.vegeName,
                           badgeText: "ผ่าน",
                           badgeColor: const Color(0xFF4CAF50),
                           badgeTextColor: Colors.white,
@@ -602,7 +486,6 @@ class _ShoppageState extends State<Shoppage> {
 
   /// คืนค่าวันนัดตรวจของกลุ่ม (ถ้าไม่มี ➜ 'DD/MM/YYYY')
   String _pickAppointmentDay(RequestGroup g) {
-    // เลือกจาก pending ก่อน ถ้าไม่มีใช้ passed
     final src = g.pending.isNotEmpty ? g.pending : g.passed;
     if (src.isEmpty) return 'DD/MM/YYYY';
     final iso = src.first.appointmentDay;
@@ -648,7 +531,10 @@ class _ShoppageState extends State<Shoppage> {
       await prefs.remove('shop_id');
       if (!mounted) return;
       Navigator.pushNamedAndRemoveUntil(
-          context, '/loginuserpage', (route) => false);
+        context,
+        '/loginuserpage',
+        (route) => false,
+      );
     }
   }
 
@@ -709,10 +595,10 @@ class Shop {
   });
 
   factory Shop.fromMap(Map<String, dynamic> json) {
+    int _int(v) => (v is int) ? v : int.tryParse('$v') ?? 0;
+
     return Shop(
-      id: (json['id'] ?? json['shop_id']) is int
-          ? (json['id'] ?? json['shop_id'])
-          : int.tryParse((json['id'] ?? json['shop_id']).toString()) ?? 0,
+      id: _int(json['id'] ?? json['shop_id']),
       shopName: (json['shopName'] ?? json['shop_name'] ?? '').toString(),
       ownerFname: (json['ownerFname'] ?? json['shop_ownerfname'])?.toString(),
       ownerLname: (json['ownerLname'] ?? json['shop_ownerlname'])?.toString(),
@@ -727,14 +613,13 @@ class Shop {
   }
 }
 
-//// แถวคำขอเดียว
 class RequestItem {
   final int id;
-  final int? shopId;               // อาจไม่มีใน payload บางแบบ
+  final int? shopId;
   final String vegeName;
-  final String status;             // 'pending' | 'passed' | ...
+  final String status; // 'pending' | 'passed' | ...
   final String? appointmentDay;
-  final String? dateInspection;    // ใช้เป็น "วันที่ส่งตรวจ"
+  final String? dateInspection;
 
   RequestItem({
     required this.id,
@@ -744,53 +629,10 @@ class RequestItem {
     this.appointmentDay,
     this.dateInspection,
   });
-
-  factory RequestItem.fromMap(
-    Map<String, dynamic> json, {
-    String? defaultStatus,
-  }) {
-    String _s(v) => v?.toString() ?? '';
-    int? _i(v) => (v is int) ? v : int.tryParse('$v');
-
-    final st = (_s(json['status']).isEmpty ? (defaultStatus ?? 'pending') : _s(json['status']))
-        .toLowerCase();
-
-    // รองรับทั้ง vegeName และ req_vegename
-    final name = _s(json['vegeName']).isNotEmpty
-        ? _s(json['vegeName'])
-        : _s(json['req_vegename']);
-
-    // shop_id อาจอยู่หลายรูปแบบ
-    int? sid = _i(json['shop_id']);
-    if (sid == null && json['shop'] is Map) {
-      final m = Map<String, dynamic>.from(json['shop'] as Map);
-      sid = _i(m['id'] ?? m['shop_id']);
-    }
-    sid ??= _i(json['shopId']);
-
-    // วันที่ส่งตรวจ: ใช้คีย์ที่พบบ่อย
-    final dateInsp = _s(json['dateInspection']).isNotEmpty
-        ? _s(json['dateInspection'])
-        : (_s(json['submittedDate']).isNotEmpty
-            ? _s(json['submittedDate'])
-            : (_s(json['created_at']).isNotEmpty
-                ? _s(json['created_at'])
-                : (_s(json['createdAt']).isNotEmpty ? _s(json['createdAt']) : null)));
-
-    return RequestItem(
-      id: _i(json['id']) ?? 0,
-      shopId: sid,
-      vegeName: name,
-      status: st,
-      appointmentDay: _s(json['appointmentDay']).isEmpty ? null : _s(json['appointmentDay']),
-      dateInspection: dateInsp,
-    );
-  }
 }
 
-//// กลุ่มตาม "วันที่ส่งตรวจ"
 class RequestGroup {
-  final String? dateRaw;                // คาดรูป YYYY-MM-DD หรือ string อื่น
+  final String? dateRaw; // คาดรูป YYYY-MM-DD
   final List<RequestItem> pending;
   final List<RequestItem> passed;
 
@@ -805,10 +647,11 @@ class RequestGroup {
       final d = int.tryParse(m.group(3)!);
       if (y != null && mo != null && d != null) {
         return DateTime.tryParse(
-            '$y-${mo.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}');
+          '$y-${mo.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}',
+        );
       }
     }
-    return null; // ถ้า backend ส่ง "ไม่ระบุวัน" ก็จะได้ null → ไปแสดง "ไม่ระบุวัน"
+    return null;
   }
 
   String get displayDate {
@@ -821,51 +664,6 @@ class RequestGroup {
   }
 }
 
-//// ชิพรายการผัก (ไม่ได้ใช้แล้ว แต่เก็บไว้เผื่อ)
-class _ChipList extends StatelessWidget {
-  final List<String> items;
-  final String emptyText;
-  final Color badgeColor;
-  final Color borderColor;
-  final Color textColor;
-
-  const _ChipList({
-    required this.items,
-    this.emptyText = "— ไม่มี —",
-    required this.badgeColor,
-    required this.borderColor,
-    required this.textColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    if (items.isEmpty) {
-      return Text(emptyText, style: const TextStyle(fontSize: 16));
-    }
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: items
-          .map(
-            (v) => Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: badgeColor,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: borderColor),
-              ),
-              child: Text(
-                v,
-                style: TextStyle(fontWeight: FontWeight.w600, color: textColor),
-              ),
-            ),
-          )
-          .toList(),
-    );
-  }
-}
-
-//// แถวแสดง “ชื่อผักซ้าย / ป้ายสถานะขวา”
 class _StatusRow extends StatelessWidget {
   final String label;
   final String badgeText;

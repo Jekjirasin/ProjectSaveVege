@@ -114,6 +114,7 @@ class Firstpage extends StatelessWidget {
                     width: double.infinity,
                     child: ElevatedButton(
                       onPressed: () {
+                        // ✅ ไปหน้า ShowLocationPage ด้วยแอนิเมชัน slide+fade
                         Navigator.pushNamed(context, '/showlocation');
                       },
                       style: ElevatedButton.styleFrom(

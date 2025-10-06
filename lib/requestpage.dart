@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:safevege/config/api_service.dart'; // ✅ ใช้ Dio เดียวกับ Shoppage
+import 'package:safevege/config/api_service.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart'; // ✅ ใช้ LatLng
+import 'selectlocationpage.dart'; // ✅ หน้าเลือกตำแหน่งบนแผนที่
 
-// ===== โมเดลร้าน (รองรับหลายคีย์ให้เหมือน Shoppage) =====
+// ===== โมเดลร้าน =====
 class Shop {
   final int id;
   final String shopName;
@@ -34,27 +36,19 @@ class Shop {
 
   factory Shop.fromMap(Map<String, dynamic> json) {
     String? _s(v) => v == null ? null : v.toString();
-
     return Shop(
       id: (json['id'] ?? json['shop_id']) is int
           ? (json['id'] ?? json['shop_id'])
           : int.tryParse((json['id'] ?? json['shop_id']).toString()) ?? 0,
-
-      // ✅ รองรับทั้ง camel/snake และสะกดหลายแบบ
       shopName: _s(json['shopName'] ?? json['shop_name'] ?? '') ?? '',
-
       ownerFname: _s(json['ownerFname'] ?? json['shop_ownerfname'] ?? json['owner_fname']),
       ownerLname: _s(json['ownerLname'] ?? json['shop_ownerlname'] ?? json['owner_lname']),
-
       houseNumber: _s(json['houseNumber'] ?? json['shop_housenumber'] ?? json['house_no']),
       moo: _s(json['moo'] ?? json['shop_moo']),
       street: _s(json['street'] ?? json['shop_street'] ?? json['road']),
-
-      // ✅ จุดสำคัญ: tumbon/tambon, amper/amphoe/amphur
       tumbon: _s(json['tumbon'] ?? json['tambon'] ?? json['subdistrict']),
       amper: _s(json['amper'] ?? json['amphoe'] ?? json['amphur'] ?? json['district']),
       province: _s(json['province'] ?? json['shop_province']),
-
       phone: _s(json['phone'] ?? json['shop_phone'] ?? json['tel']),
     );
   }
@@ -63,7 +57,6 @@ class Shop {
 class Requestpage extends StatefulWidget {
   const Requestpage({super.key, this.shopId, this.initialShop});
 
-  /// รับค่าจาก Shoppage (optional)
   final int? shopId;
   final Shop? initialShop;
 
@@ -74,27 +67,22 @@ class Requestpage extends StatefulWidget {
 class _RequestpageState extends State<Requestpage> {
   final _formKey = GlobalKey<FormState>();
 
-  // ===== ร้านค้าจาก SharedPreferences / API =====
   int? _shopId;
   Shop? _shop;
   bool _loadingShop = true;
   String? _shopError;
 
-  // รายชื่อผัก (เริ่ม 2 ช่อง)
   final List<TextEditingController> _veggieCtrls = [
     TextEditingController(),
     TextEditingController(),
   ];
 
-  // controller สำหรับ Lat/Lng
   final TextEditingController _latCtrl = TextEditingController();
   final TextEditingController _lngCtrl = TextEditingController();
 
-  // เก็บพิกัดล่าสุด
   double? _lat;
   double? _lng;
 
-  // กันกดซ้ำตอนส่ง
   bool _submitting = false;
 
   @override
@@ -106,18 +94,14 @@ class _RequestpageState extends State<Requestpage> {
   Future<void> _bootstrap() async {
     setState(() => _loadingShop = true);
 
-    // 1) ถ้ามีค่าจากหน้าเดิม → ใช้เลย
     if (widget.shopId != null) _shopId = widget.shopId;
     if (widget.initialShop != null) _shop = widget.initialShop;
 
-    // 2) ถ้ายังไม่มี shopId → อ่านจาก SharedPreferences
     if (_shopId == null) {
       final prefs = await SharedPreferences.getInstance();
-      _shopId = prefs.getInt('shop_id') ??
-          int.tryParse(prefs.getString('shop_id') ?? '');
+      _shopId = prefs.getInt('shop_id') ?? int.tryParse(prefs.getString('shop_id') ?? '');
     }
 
-    // 3) ถ้าไม่มีข้อมูลร้าน แต่มี shopId → ยิง API
     if (_shop == null && _shopId != null && _shopId! > 0) {
       await _fetchShopById(_shopId!);
     }
@@ -125,13 +109,11 @@ class _RequestpageState extends State<Requestpage> {
     setState(() => _loadingShop = false);
   }
 
-  // ===== ดึงข้อมูลร้านจาก API (รองรับหลายรูปแบบ response) =====
   Future<void> _fetchShopById(int id) async {
     try {
       final res = await ApiService.dio.get('/shops/$id');
       final d = res.data;
       Map<String, dynamic> data;
-
       if (d is Map<String, dynamic>) {
         if (d['data'] is Map<String, dynamic>) {
           data = d['data'];
@@ -150,7 +132,6 @@ class _RequestpageState extends State<Requestpage> {
         _shopError = null;
       });
 
-      // cache ไว้เผื่อหน้าอื่นใช้
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('shop_name', shop.shopName);
       await prefs.setString('shop_address', _buildAddress(shop));
@@ -159,7 +140,6 @@ class _RequestpageState extends State<Requestpage> {
     }
   }
 
-  // ===== Helpers =====
   String _buildAddress(Shop? s) {
     if (s == null) return "-";
     String _orEmpty(String? v) => v?.trim() ?? "";
@@ -193,12 +173,8 @@ class _RequestpageState extends State<Requestpage> {
     if (!numRegex.hasMatch(value)) return "$label ต้องเป็นตัวเลขเท่านั้น";
     final n = double.tryParse(value);
     if (n == null) return "$label ไม่ถูกต้อง";
-    if (label.contains("ละติจูด") && (n < -90 || n > 90)) {
-      return "ละติจูดต้องอยู่ระหว่าง -90 ถึง 90";
-    }
-    if (label.contains("ลองจิจูด") && (n < -180 || n > 180)) {
-      return "ลองจิจูดต้องอยู่ระหว่าง -180 ถึง 180";
-    }
+    if (label.contains("ละติจูด") && (n < -90 || n > 90)) return "ละติจูดต้องอยู่ระหว่าง -90 ถึง 90";
+    if (label.contains("ลองจิจูด") && (n < -180 || n > 180)) return "ลองจิจูดต้องอยู่ระหว่าง -180 ถึง 180";
     return null;
   }
 
@@ -219,36 +195,60 @@ class _RequestpageState extends State<Requestpage> {
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
       }
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
+      if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('ไม่ได้รับสิทธิ์ตำแหน่ง')),
         );
         return;
       }
 
-      final pos = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.best,
-      );
+      final pos = await Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.best);
       _lat = pos.latitude;
       _lng = pos.longitude;
 
       _latCtrl.text = _lat!.toStringAsFixed(6);
       _lngCtrl.text = _lng!.toStringAsFixed(6);
 
-      await Clipboard.setData(
-          ClipboardData(text: '${_latCtrl.text},${_lngCtrl.text}'));
+      await Clipboard.setData(ClipboardData(text: '${_latCtrl.text},${_lngCtrl.text}'));
 
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(
-                'แนบตำแหน่งแล้ว: ${_latCtrl.text}, ${_lngCtrl.text} (คัดลอกแล้ว)')),
+        SnackBar(content: Text('แนบตำแหน่งแล้ว: ${_latCtrl.text}, ${_lngCtrl.text} (คัดลอกแล้ว)')),
       );
       setState(() {});
     } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('เกิดข้อผิดพลาด: $e')));
+    }
+  }
+
+  // ✅ เปิดหน้าแผนที่ให้เลือกละติจูด/ลองจิจูด แล้วนำมาใส่ฟอร์ม
+  Future<void> _pickOnMap() async {
+    final initLat = double.tryParse(_latCtrl.text.trim());
+    final initLng = double.tryParse(_lngCtrl.text.trim());
+
+    final LatLng? picked = await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SelectLocationPage(
+          initialLat: (initLat != null && initLng != null) ? initLat : null,
+          initialLng: (initLat != null && initLng != null) ? initLng : null,
+        ),
+      ),
+    );
+
+    if (picked != null) {
+      _lat = picked.latitude;
+      _lng = picked.longitude;
+      _latCtrl.text = _lat!.toStringAsFixed(6);
+      _lngCtrl.text = _lng!.toStringAsFixed(6);
+
+      await Clipboard.setData(ClipboardData(text: '${_latCtrl.text},${_lngCtrl.text}'));
+
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('เกิดข้อผิดพลาด: $e')),
+        SnackBar(content: Text('เลือกรับพิกัด: ${_latCtrl.text}, ${_lngCtrl.text} (คัดลอกแล้ว)')),
       );
+      setState(() {});
     }
   }
 
@@ -256,7 +256,6 @@ class _RequestpageState extends State<Requestpage> {
     setState(() => _veggieCtrls.add(TextEditingController()));
   }
 
-  // ===== ส่งคำขอไป API (ลูปทีละผัก) =====
   Future<void> _submit() async {
     if (_submitting) return;
     if (!_formKey.currentState!.validate()) return;
@@ -268,11 +267,7 @@ class _RequestpageState extends State<Requestpage> {
       return;
     }
 
-    // รวมชื่อผักทั้งหมดที่กรอก (ไม่ว่าง)
-    final veggies = _veggieCtrls
-        .map((c) => c.text.trim())
-        .where((t) => t.isNotEmpty)
-        .toList();
+    final veggies = _veggieCtrls.map((c) => c.text.trim()).where((t) => t.isNotEmpty).toList();
     if (veggies.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('กรุณากรอกชื่อผักอย่างน้อย 1 รายการ')),
@@ -280,22 +275,18 @@ class _RequestpageState extends State<Requestpage> {
       return;
     }
 
-    // lat/lng จากฟอร์ม
     final lat = double.parse(_latCtrl.text.trim());
     final lng = double.parse(_lngCtrl.text.trim());
     final shopLocation = '${lat.toStringAsFixed(6)},${lng.toStringAsFixed(6)}';
-
-    // วันที่ตรวจ — วันนี้ (YYYY-MM-DD)
-    final String dateInspection =
-        DateTime.now().toIso8601String().split('T').first;
+    final String dateInspection = DateTime.now().toIso8601String().split('T').first;
 
     setState(() => _submitting = true);
 
     int submitted = 0;
     final List<String> failed = [];
+    bool willPop = false;
 
     try {
-      // 🔁 ยิงทีละตัวตาม API
       for (final name in veggies) {
         final payload = {
           "shop": {"id": _shopId},
@@ -303,12 +294,8 @@ class _RequestpageState extends State<Requestpage> {
           "shopLocation": shopLocation,
           "dateInspection": dateInspection,
         };
-
         try {
-          final res = await ApiService.dio.post(
-            '/requests/create',
-            data: payload,
-          );
+          final res = await ApiService.dio.post('/requests/create', data: payload);
           debugPrint('POST /requests/create [$name] => ${res.statusCode}');
           submitted++;
         } catch (e) {
@@ -319,19 +306,27 @@ class _RequestpageState extends State<Requestpage> {
 
       if (!mounted) return;
 
-      // แสดงสรุปผล
       final ok = submitted;
       final fail = failed.length;
       final msg = fail == 0
           ? 'ส่งคำขอสำเร็จ $ok รายการ'
           : 'ส่งสำเร็จ $ok รายการ • ล้มเหลว $fail รายการ: ${failed.join(", ")}';
+
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+
+      // ✅ ถ้ามีอย่างน้อย 1 รายการส่งสำเร็จ → กลับไป Shoppage พร้อมสั่งให้รีเฟรช
+      if (ok > 0) {
+        willPop = true;
+        await Future.delayed(const Duration(milliseconds: 300)); // ให้ SnackBar โชว์สั้น ๆ
+        if (mounted) Navigator.pop(context, true); // ← Shoppage จะได้รับ true แล้วไปรัน refresh เอง
+      }
     } finally {
-      if (mounted) setState(() => _submitting = false);
+      if (!willPop && mounted) {
+        setState(() => _submitting = false);
+      }
     }
   }
 
-  // ===== UI =====
   Widget _sectionHeader(IconData icon, String title, {String? subtitle}) => Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -341,15 +336,11 @@ class _RequestpageState extends State<Requestpage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title,
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w700)),
+                Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                 if (subtitle != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Text(subtitle,
-                        style: TextStyle(
-                            fontSize: 12, color: Colors.grey.shade600)),
+                    child: Text(subtitle, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
                   ),
               ],
             ),
@@ -366,7 +357,6 @@ class _RequestpageState extends State<Requestpage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final bottomPad = MediaQuery.of(context).padding.bottom;
     final lightBg = const Color(0xFFE7F5E7);
 
@@ -388,14 +378,11 @@ class _RequestpageState extends State<Requestpage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // ===== Section: ข้อมูลร้าน (หน้าตาเหมือน Shoppage) =====
+                      // ===== ข้อมูลร้าน =====
                       _sectionCard(
                         child: Container(
                           width: double.infinity,
-                          decoration: BoxDecoration(
-                            color: lightBg,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
+                          decoration: BoxDecoration(color: lightBg, borderRadius: BorderRadius.circular(12)),
                           padding: const EdgeInsets.all(16),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.center,
@@ -403,36 +390,22 @@ class _RequestpageState extends State<Requestpage> {
                               Text(
                                 _shop?.shopName ?? "ร้านของฉัน",
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w700,
-                                ),
+                                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
                               ),
                               const SizedBox(height: 10),
-                              Text(
-                                _buildAddress(_shop),
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(fontSize: 16, height: 1.3),
-                              ),
+                              Text(_buildAddress(_shop), textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, height: 1.3)),
                               const SizedBox(height: 10),
-                              Text(
-                                (_shop?.phone?.trim().isNotEmpty ?? false)
-                                    ? _shop!.phone!
-                                    : "-",
-                                style: const TextStyle(fontSize: 16),
-                              ),
+                              Text((_shop?.phone?.trim().isNotEmpty ?? false) ? _shop!.phone! : "-", style: const TextStyle(fontSize: 16)),
                               if (_shopError != null) ...[
                                 const SizedBox(height: 12),
                                 Text(_shopError!, style: const TextStyle(color: Colors.red)),
                                 const SizedBox(height: 6),
                                 OutlinedButton(
-                                  onPressed: _loadingShop
-                                      ? null
-                                      : () async {
-                                          setState(() => _loadingShop = true);
-                                          await _fetchShopById(_shopId!);
-                                          if (mounted) setState(() => _loadingShop = false);
-                                        },
+                                  onPressed: _loadingShop ? null : () async {
+                                    setState(() => _loadingShop = true);
+                                    await _fetchShopById(_shopId!);
+                                    if (mounted) setState(() => _loadingShop = false);
+                                  },
                                   child: const Text("ลองใหม่"),
                                 ),
                               ],
@@ -441,16 +414,12 @@ class _RequestpageState extends State<Requestpage> {
                         ),
                       ),
 
-                      // ===== Section: รายการผัก =====
+                      // ===== รายการผัก =====
                       _sectionCard(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            _sectionHeader(
-                              Icons.spa_outlined,
-                              "รายการผักที่ต้องการตรวจ",
-                              subtitle: "กรอกอย่างน้อย 1 รายการ",
-                            ),
+                            _sectionHeader(Icons.spa_outlined, "รายการผักที่ต้องการตรวจ", subtitle: "กรอกอย่างน้อย 1 รายการ"),
                             const SizedBox(height: 12),
                             ListView.separated(
                               shrinkWrap: true,
@@ -472,11 +441,8 @@ class _RequestpageState extends State<Requestpage> {
                                         ),
                                         validator: (v) {
                                           if (i == 0) {
-                                            final anyFilled = _veggieCtrls
-                                                .any((c) => c.text.trim().isNotEmpty);
-                                            return anyFilled
-                                                ? null
-                                                : "กรอกอย่างน้อย 1 รายการ";
+                                            final anyFilled = _veggieCtrls.any((c) => c.text.trim().isNotEmpty);
+                                            return anyFilled ? null : "กรอกอย่างน้อย 1 รายการ";
                                           }
                                           return null;
                                         },
@@ -510,7 +476,7 @@ class _RequestpageState extends State<Requestpage> {
                         ),
                       ),
 
-                      // ===== Section: ตำแหน่งร้าน =====
+                      // ===== ตำแหน่งร้าน =====
                       _sectionCard(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -518,7 +484,7 @@ class _RequestpageState extends State<Requestpage> {
                             _sectionHeader(
                               Icons.my_location_outlined,
                               "ตำแหน่งร้าน",
-                              subtitle: "กดแนบตำแหน่งเพื่อเติมพิกัดอัตโนมัติ หรือกรอกเองก็ได้",
+                              subtitle: "เลือกตำแหน่งบนแผนที่หรือใช้ GPS ปัจจุบัน จากนั้นตรวจสอบ/แก้ไขตัวเลขได้",
                             ),
                             const SizedBox(height: 12),
                             Row(
@@ -526,8 +492,7 @@ class _RequestpageState extends State<Requestpage> {
                                 Expanded(
                                   child: TextFormField(
                                     controller: _latCtrl,
-                                    keyboardType: const TextInputType.numberWithOptions(
-                                      signed: true, decimal: true),
+                                    keyboardType: const TextInputType.numberWithOptions(signed: true, decimal: true),
                                     inputFormatters: _numFormatters,
                                     decoration: const InputDecoration(
                                       labelText: "ละติจูด (Latitude)",
@@ -535,16 +500,14 @@ class _RequestpageState extends State<Requestpage> {
                                       border: OutlineInputBorder(),
                                       isDense: true,
                                     ),
-                                    validator: (v) =>
-                                        _validateRequiredNumber(v, label: "ละติจูด"),
+                                    validator: (v) => _validateRequiredNumber(v, label: "ละติจูด"),
                                   ),
                                 ),
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: TextFormField(
                                     controller: _lngCtrl,
-                                    keyboardType: const TextInputType.numberWithOptions(
-                                      signed: true, decimal: true),
+                                    keyboardType: const TextInputType.numberWithOptions(signed: true, decimal: true),
                                     inputFormatters: _numFormatters,
                                     decoration: const InputDecoration(
                                       labelText: "ลองจิจูด (Longitude)",
@@ -552,30 +515,44 @@ class _RequestpageState extends State<Requestpage> {
                                       border: OutlineInputBorder(),
                                       isDense: true,
                                     ),
-                                    validator: (v) =>
-                                        _validateRequiredNumber(v, label: "ลองจิจูด"),
+                                    validator: (v) => _validateRequiredNumber(v, label: "ลองจิจูด"),
                                   ),
                                 ),
                               ],
                             ),
                             const SizedBox(height: 12),
 
-                            // ✅ ปุ่มเต็มความกว้าง
-                            SizedBox(
-                              width: double.infinity,
-                              child: ElevatedButton.icon(
-                                onPressed: _attachCurrentLocation,
-                                icon: const Icon(Icons.gps_fixed),
-                                label: const Text("แนบตำแหน่งร้านค้า"),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: Colors.green.shade600,
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(vertical: 14),
+                            // ✅ ปุ่มเลือกตำแหน่ง + ปุ่มใช้ GPS
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: ElevatedButton.icon(
+                                    onPressed: _pickOnMap,
+                                    icon: const Icon(Icons.place),
+                                    label: const Text("เลือกตำแหน่งบนแผนที่"),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: Colors.green.shade700,
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(vertical: 14),
+                                    ),
+                                  ),
                                 ),
-                              ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: _attachCurrentLocation,
+                                    icon: const Icon(Icons.gps_fixed),
+                                    label: const Text("แนบตำแหน่ง (GPS)"),
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(vertical: 14),
+                                      side: BorderSide(color: Colors.green.shade700),
+                                      foregroundColor: Colors.green.shade800,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
 
-                            // ถ้าอยากโชว์พิกัดล่าสุด
                             if (_lat != null && _lng != null) ...[
                               const SizedBox(height: 8),
                               Text(
@@ -602,9 +579,7 @@ class _RequestpageState extends State<Requestpage> {
           padding: EdgeInsets.fromLTRB(16, 10, 16, 12 + bottomPad * 0),
           decoration: const BoxDecoration(
             color: Colors.white,
-            boxShadow: [
-              BoxShadow(color: Colors.black12, blurRadius: 8, offset: Offset(0, -2)),
-            ],
+            boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 8, offset: Offset(0, -2))],
           ),
           child: SizedBox(
             width: double.infinity,
@@ -616,9 +591,7 @@ class _RequestpageState extends State<Requestpage> {
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF47A7F5),
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
             ),
           ),

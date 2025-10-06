@@ -72,10 +72,6 @@ class _LoginadminpageState extends State<Loginadminpage> {
       } else {
         setState(() => _error = "เข้าสู่ระบบผู้ดูแลไม่สำเร็จ");
       }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _error = "เรียก API ไม่สำเร็จ: $e");
-      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
