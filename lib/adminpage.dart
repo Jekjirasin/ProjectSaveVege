@@ -256,7 +256,7 @@ class _AdminpageState extends State<Adminpage> {
   await prefs.setString('date_inspection', ymd);
 
   if (!mounted) return;
-  await Navigator.push(
+  final result = await Navigator.push(
     context,
     MaterialPageRoute(
       builder: (_) => Reportpage(
@@ -267,8 +267,11 @@ class _AdminpageState extends State<Adminpage> {
   );
 
   if (!mounted) return;
-  _fetchAll();
+  if (result == true) {
+    _fetchAll(); // รีเฟรชเมื่อบันทึกสำเร็จเท่านั้น
+  }
 }
+
 
 // util สั้น ๆ วางใน Adminpage ด้วย
 String? _toYmd(String? s) {
