@@ -124,7 +124,13 @@ class _ShoppageState extends State<Shoppage> {
 
   /// แปลงข้อมูลจากรูป:
   /// [
-  ///   { "dateInspection": "YYYY-MM-DD", "requests": [ { id, shop:{...}, vegeName, appointmentDay, status, ... }, ... ] },
+  ///   {
+  ///     "dateInspection": "YYYY-MM-DD",
+  ///     "requests": [
+  ///       { id, shop:{...}, vegeName/req_vegename, appointmentDay/req_appointmentday, status/req_status, ... },
+  ///       ...
+  ///     ]
+  ///   },
   ///   ...
   /// ]
   List<RequestGroup> _parseGroupsFromGroupedApi(dynamic data, {int? filterShopId}) {
@@ -155,32 +161,60 @@ class _ShoppageState extends State<Shoppage> {
           continue; // ข้ามร้านอื่น
         }
 
+        // อ่านและ normalize สถานะ
+        String st = (rm['status'] ?? rm['req_status'] ?? 'pending')
+            .toString()
+            .toLowerCase()
+            .trim();
+
+        // แปลงคำสะกดต่าง ๆ ให้เป็น approved
+        if (st == 'passed' || st == 'success' || st == 'done') {
+          st = 'approved';
+        } else if (st == 'approved') {
+          st = 'approved';
+        }
+        // TODO(rejected): เปิดใช้เมื่อพร้อม
+        // else if (st == 'rejected' || st == 'reject' || st == 'failed' || st == 'fail' || st == 'denied') {
+        //   st = 'rejected';
+        // } else if (st != 'pending' && st != 'approved' && st != 'rejected') {
+        //   st = 'pending';
+        // }
+        else if (st != 'pending' && st != 'approved') {
+          // ขณะนี้รองรับแค่ pending/approved
+          st = 'pending';
+        }
+
         items.add(
           RequestItem(
             id: (rm['id'] is int) ? rm['id'] as int : (int.tryParse('${rm['id']}') ?? 0),
             shopId: sid,
-            vegeName: (rm['vegeName'] ?? '').toString().trim(),
-            status: (rm['status'] ?? 'pending').toString().toLowerCase(),
+            vegeName: (rm['vegeName'] ?? rm['req_vegename'] ?? '').toString().trim(),
+            status: st,
             appointmentDay: (rm['appointmentDay']?.toString().isNotEmpty == true)
                 ? rm['appointmentDay'].toString()
-                : null,
-            dateInspection: (rm['dateInspection'] ?? dateKey).toString(),
+                : (rm['req_appointmentday']?.toString().isNotEmpty == true
+                    ? rm['req_appointmentday'].toString()
+                    : null),
+            dateInspection: (rm['dateInspection'] ?? rm['req_dateinspection'] ?? dateKey).toString(),
           ),
         );
       }
 
       if (items.isEmpty) continue;
 
-      final pending = items.where((x) => x.status == 'pending').toList();
-      final passed  = items.where((x) => x.status == 'passed').toList();
-      if (pending.isEmpty && passed.isEmpty) {
-        // ถ้า backend ใช้สถานะอื่น ๆ ให้ถือเป็น pending ไว้ก่อน
-        final assumedPending = items.where((x) => x.status != 'passed').toList();
-        if (assumedPending.isEmpty) continue;
-        out.add(RequestGroup(dateKey, pending: assumedPending, passed: const []));
-      } else {
-        out.add(RequestGroup(dateKey, pending: pending, passed: passed));
-      }
+      final pending  = items.where((x) => x.status == 'pending').toList();
+      final approved = items.where((x) => x.status == 'approved').toList();
+      // TODO(rejected): เปิดใช้เมื่อพร้อม
+      // final rejected = items.where((x) => x.status == 'rejected').toList();
+
+      out.add(
+        RequestGroup(
+          dateKey,
+          pending: pending,
+          approved: approved,
+          // rejected: rejected,
+        ),
+      );
     }
 
     return out;
@@ -457,20 +491,20 @@ class _ShoppageState extends State<Shoppage> {
             ),
             const SizedBox(height: 12),
 
-            // ผักที่ตรวจผ่าน
+            // ผักที่อนุมัติแล้ว (approved)
             const Text("ผักที่ตรวจผ่าน", style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
             const SizedBox(height: 8),
-            if (g.passed.isEmpty)
+            if (g.approved.isEmpty)
               const Text("— ไม่มี —", style: TextStyle(fontSize: 16))
             else
               Column(
-                children: g.passed
+                children: g.approved
                     .map(
                       (e) => Padding(
                         padding: const EdgeInsets.only(bottom: 8.0),
                         child: _StatusRow(
                           label: (e.vegeName.trim().isEmpty) ? '— ไม่ระบุชื่อผัก —' : e.vegeName,
-                          badgeText: "ผ่าน",
+                          badgeText: "ผ่าน", // หรือจะแก้เป็น "อนุมัติ" ก็ได้
                           badgeColor: const Color(0xFF4CAF50),
                           badgeTextColor: Colors.white,
                         ),
@@ -478,6 +512,8 @@ class _ShoppageState extends State<Shoppage> {
                     )
                     .toList(),
               ),
+
+            // TODO(rejected): ส่วน UI ผักที่ไม่ผ่าน — เปิดใช้เมื่อพร้อม
           ],
         ),
       );
@@ -486,7 +522,9 @@ class _ShoppageState extends State<Shoppage> {
 
   /// คืนค่าวันนัดตรวจของกลุ่ม (ถ้าไม่มี ➜ 'DD/MM/YYYY')
   String _pickAppointmentDay(RequestGroup g) {
-    final src = g.pending.isNotEmpty ? g.pending : g.passed;
+    // อิงจาก pending ก่อน ถ้าไม่มีค่อยดู approved
+    final src = g.pending.isNotEmpty ? g.pending : g.approved;
+    // TODO(rejected): ถ้าจะรองรับ rejected ให้เติมลงในลอจิกนี้ด้วย
     if (src.isEmpty) return 'DD/MM/YYYY';
     final iso = src.first.appointmentDay;
     return _fmtAppt(iso);
@@ -617,7 +655,7 @@ class RequestItem {
   final int id;
   final int? shopId;
   final String vegeName;
-  final String status; // 'pending' | 'passed' | ...
+  final String status; // 'pending' | 'approved'  // TODO(rejected): เพิ่ม 'rejected' ภายหลัง
   final String? appointmentDay;
   final String? dateInspection;
 
@@ -634,9 +672,16 @@ class RequestItem {
 class RequestGroup {
   final String? dateRaw; // คาดรูป YYYY-MM-DD
   final List<RequestItem> pending;
-  final List<RequestItem> passed;
+  final List<RequestItem> approved;
+  // TODO(rejected): เปิดใช้เมื่อพร้อม
+  // final List<RequestItem> rejected;
 
-  RequestGroup(this.dateRaw, {this.pending = const [], this.passed = const []});
+  RequestGroup(
+    this.dateRaw, {
+    this.pending = const [],
+    this.approved = const [],
+    // this.rejected = const [],
+  });
 
   DateTime? get dateAsDate {
     if (dateRaw == null || dateRaw!.trim().isEmpty) return null;

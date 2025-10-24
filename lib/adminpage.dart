@@ -43,7 +43,7 @@ class _AdminpageState extends State<Adminpage> {
     });
 
     try {
-      // ===== 1) Pending tab: /requests/all (ยังใช้แบบเดิมเพื่อจัดกลุ่มตามวันที่) =====
+      // ===== 1) Pending tab: /requests/all =====
       final resAll = await ApiService.dio.get('/requests/all');
 
       final List rawList = (resAll.data is List) ? (resAll.data as List) : const [];
@@ -132,12 +132,14 @@ class _AdminpageState extends State<Adminpage> {
 
       sections.sort(_cmpDateDesc);
 
-      // ===== 2) Passed tab: /requests/status/approved (ใหม่ตามที่ขอ) =====
+      // ===== 2) Passed tab: /requests/status/approved =====
       final resApproved = await ApiService.dio.get('/requests/status/approved');
-      final List approvedList = (resApproved.data is List) ? resApproved.data as List : const [];
+      final List approvedList =
+          (resApproved.data is List) ? resApproved.data as List : const [];
 
       final List<RequestRow> approvedRows = approvedList
-          .map((m) => RequestRow.fromMap(m is Map ? m.map((k, v) => MapEntry(k.toString(), v)) : <String, dynamic>{}))
+          .map((m) => RequestRow.fromMap(
+              m is Map ? m.map((k, v) => MapEntry(k.toString(), v)) : {}))
           .toList();
 
       final Map<int, _ShopGroup> groupedApproved = {};
@@ -246,51 +248,53 @@ class _AdminpageState extends State<Adminpage> {
   }
 
   Future<void> _goReport(_ShopGroup g, String dateInspection) async {
-  String? ymd = _toYmd(dateInspection) ?? _toYmd(g.appointmentDay);
-  ymd ??= '${DateTime.now().year.toString().padLeft(4,'0')}-'
-          '${DateTime.now().month.toString().padLeft(2,'0')}-'
-          '${DateTime.now().day.toString().padLeft(2,'0')}';
+    String? ymd = _toYmd(dateInspection) ?? _toYmd(g.appointmentDay);
+    ymd ??=
+        '${DateTime.now().year.toString().padLeft(4, '0')}-'
+        '${DateTime.now().month.toString().padLeft(2, '0')}-'
+        '${DateTime.now().day.toString().padLeft(2, '0')}';
 
-  final prefs = await SharedPreferences.getInstance();
-  await prefs.setInt('shop_id', g.shopId);
-  await prefs.setString('date_inspection', ymd);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('shop_id', g.shopId);
+    await prefs.setString('date_inspection', ymd);
 
-  if (!mounted) return;
-  final result = await Navigator.push(
-    context,
-    MaterialPageRoute(
-      builder: (_) => Reportpage(
-        shopId: g.shopId,
-        dateInspection: ymd, // ส่งเป็น YYYY-MM-DD แน่นอน
+    if (!mounted) return;
+    final result = await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Reportpage(
+          shopId: g.shopId,
+          dateInspection: ymd,
+          // ถ้าต้องการส่งตำแหน่งไปด้วย (และ Reportpage รองรับ):
+          // shopLocation: (g.lat != null && g.lng != null) ? '${g.lat},${g.lng}' : null,
+        ),
       ),
-    ),
-  );
+    );
 
-  if (!mounted) return;
-  if (result == true) {
-    _fetchAll(); // รีเฟรชเมื่อบันทึกสำเร็จเท่านั้น
+    if (!mounted) return;
+    if (result == true) {
+      _fetchAll(); // รีเฟรชเมื่อบันทึกสำเร็จเท่านั้น
+    }
   }
-}
 
-
-// util สั้น ๆ วางใน Adminpage ด้วย
-String? _toYmd(String? s) {
-  final t = (s ?? '').trim();
-  if (t.isEmpty || t == 'ไม่ระบุวันที่') return null;
-  final re = RegExp(r'^\d{4}-\d{2}-\d{2}$');
-  if (re.hasMatch(t)) return t;
-  if (t.length >= 10 && RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(t.substring(0, 10))) {
-    return t.substring(0, 10);
+  // util: แปลงเป็น YYYY-MM-DD
+  String? _toYmd(String? s) {
+    final t = (s ?? '').trim();
+    if (t.isEmpty || t == 'ไม่ระบุวันที่') return null;
+    final re = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+    if (re.hasMatch(t)) return t;
+    if (t.length >= 10 &&
+        RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(t.substring(0, 10))) {
+      return t.substring(0, 10);
+    }
+    final dt = DateTime.tryParse(t);
+    if (dt != null) {
+      return '${dt.year.toString().padLeft(4, '0')}-'
+          '${dt.month.toString().padLeft(2, '0')}-'
+          '${dt.day.toString().padLeft(2, '0')}';
+    }
+    return null;
   }
-  final dt = DateTime.tryParse(t);
-  if (dt != null) {
-    return '${dt.year.toString().padLeft(4,'0')}-'
-           '${dt.month.toString().padLeft(2,'0')}-'
-           '${dt.day.toString().padLeft(2,'0')}';
-  }
-  return null;
-}
-
 
   // ===== UI parts =====
 
@@ -631,7 +635,7 @@ String? _toYmd(String? s) {
                                 ),
                         ),
 
-                        // ===== Passed: เฉพาะ approved จาก /requests/status/approved =====
+                        // ===== Passed =====
                         RefreshIndicator(
                           onRefresh: _fetchAll,
                           child: _passedGroups.isEmpty
@@ -756,7 +760,7 @@ class RequestRow {
     final p = (shopLocation ?? '').split(',');
     if (p.length != 2) return null;
     return double.tryParse(p[0].trim());
-    }
+  }
 
   double? get lng {
     final p = (shopLocation ?? '').split(',');
@@ -790,7 +794,32 @@ class RequestRow {
     String? _s(v) => v == null ? null : v.toString();
     int? _i(v) => v is int ? v : int.tryParse('$v');
 
+    // --- pick location from many possible keys ---
+    String? _pickLoc(Map<String, dynamic>? m) {
+      if (m == null) return null;
+      String? s(String k) => _s(m[k])?.trim();
+      final cands = <String?>[
+        s('shopLocation'),
+        s('req_shoplocation'),
+        s('req_location'),
+        s('location'),
+        s('shop_location'),
+        s('requestLocation'),
+      ].where((e) => (e ?? '').isNotEmpty).toList();
+      if (cands.isNotEmpty) return cands.first;
+
+      final lat = (s('lat')?.isNotEmpty ?? false) ? s('lat') : s('latitude');
+      final lng = (s('lng')?.isNotEmpty ?? false) ? s('lng') : s('longitude');
+      if ((lat ?? '').isNotEmpty && (lng ?? '').isNotEmpty) {
+        return '${lat!},${lng!}';
+      }
+      return null;
+    }
+
     final di = _s(json['dateInspection'] ?? json['dateInspection_group']);
+    final locFromRow = _pickLoc(json);
+    final locFromShop = _pickLoc(shop);
+    final loc = locFromRow ?? locFromShop;
 
     return RequestRow(
       id: _i(json['id']) ?? 0,
@@ -805,7 +834,7 @@ class RequestRow {
       shopPhone: shop != null ? _s(shop['phone']) : _s(json['shop_phone']),
       vegeName: _s(json['vegeName'] ?? json['req_vegename']),
       status: _s(json['status']),
-      shopLocation: _s(json['shopLocation']),
+      shopLocation: loc,
       appointmentDay: _s(json['appointmentDay']),
       dateInspection: di,
     );
