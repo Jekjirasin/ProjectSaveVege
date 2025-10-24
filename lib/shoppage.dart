@@ -161,26 +161,17 @@ class _ShoppageState extends State<Shoppage> {
           continue; // ข้ามร้านอื่น
         }
 
-        // อ่านและ normalize สถานะ
+        // normalize สถานะ: รองรับ rejected
         String st = (rm['status'] ?? rm['req_status'] ?? 'pending')
             .toString()
             .toLowerCase()
             .trim();
 
-        // แปลงคำสะกดต่าง ๆ ให้เป็น approved
         if (st == 'passed' || st == 'success' || st == 'done') {
           st = 'approved';
-        } else if (st == 'approved') {
-          st = 'approved';
-        }
-        // TODO(rejected): เปิดใช้เมื่อพร้อม
-        // else if (st == 'rejected' || st == 'reject' || st == 'failed' || st == 'fail' || st == 'denied') {
-        //   st = 'rejected';
-        // } else if (st != 'pending' && st != 'approved' && st != 'rejected') {
-        //   st = 'pending';
-        // }
-        else if (st != 'pending' && st != 'approved') {
-          // ขณะนี้รองรับแค่ pending/approved
+        } else if (st == 'reject' || st == 'rejected' || st == 'fail' || st == 'failed' || st == 'denied') {
+          st = 'rejected';
+        } else if (st != 'pending' && st != 'approved' && st != 'rejected') {
           st = 'pending';
         }
 
@@ -204,15 +195,14 @@ class _ShoppageState extends State<Shoppage> {
 
       final pending  = items.where((x) => x.status == 'pending').toList();
       final approved = items.where((x) => x.status == 'approved').toList();
-      // TODO(rejected): เปิดใช้เมื่อพร้อม
-      // final rejected = items.where((x) => x.status == 'rejected').toList();
+      final rejected = items.where((x) => x.status == 'rejected').toList();
 
       out.add(
         RequestGroup(
           dateKey,
           pending: pending,
           approved: approved,
-          // rejected: rejected,
+          rejected: rejected,
         ),
       );
     }
@@ -234,6 +224,21 @@ class _ShoppageState extends State<Shoppage> {
 
   Future<void> _refreshAll() async {
     await Future.wait([_fetchShop(), _fetchGroupedFromApi()]);
+  }
+
+  /// กด "ส่งตรวจอีกครั้ง" บนรายการที่ไม่ผ่าน
+  Future<void> _onReRequest(RequestItem item) async {
+    final bool? refreshed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const Requestpage()),
+    );
+
+    if (refreshed == true && mounted) {
+      await _refreshAll();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('ส่งคำขอตรวจใหม่สำหรับ "${item.vegeName.isEmpty ? "ไม่ระบุชื่อผัก" : item.vegeName}" แล้ว')),
+      );
+    }
   }
 
   // ---------------- UI ----------------
@@ -485,7 +490,7 @@ class _ShoppageState extends State<Shoppage> {
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(color: Colors.grey.shade300, width: 1),
                   ),
-                  child: Text(appt), // ถ้าไม่มี ➜ 'DD/MM/YYYY'
+                  child: Text(appt),
                 ),
               ],
             ),
@@ -504,7 +509,7 @@ class _ShoppageState extends State<Shoppage> {
                         padding: const EdgeInsets.only(bottom: 8.0),
                         child: _StatusRow(
                           label: (e.vegeName.trim().isEmpty) ? '— ไม่ระบุชื่อผัก —' : e.vegeName,
-                          badgeText: "ผ่าน", // หรือจะแก้เป็น "อนุมัติ" ก็ได้
+                          badgeText: "ผ่าน",
                           badgeColor: const Color(0xFF4CAF50),
                           badgeTextColor: Colors.white,
                         ),
@@ -513,7 +518,62 @@ class _ShoppageState extends State<Shoppage> {
                     .toList(),
               ),
 
-            // TODO(rejected): ส่วน UI ผักที่ไม่ผ่าน — เปิดใช้เมื่อพร้อม
+            const SizedBox(height: 12),
+
+            // ผักที่ไม่ผ่าน (rejected) + ปุ่มส่งตรวจอีกครั้ง
+            const Text("ผักที่ไม่ผ่าน", style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+            const SizedBox(height: 8),
+            if (g.rejected.isEmpty)
+              const Text("— ไม่มี —", style: TextStyle(fontSize: 16))
+            else
+              Column(
+                children: g.rejected.map((e) {
+                  final label = (e.vegeName.trim().isEmpty) ? '— ไม่ระบุชื่อผัก —' : e.vegeName;
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.grey.shade300),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE57373),
+                                  borderRadius: BorderRadius.circular(8),
+                                  boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 2)],
+                                ),
+                                child: const Text("ไม่ผ่าน", style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        OutlinedButton.icon(
+                          onPressed: () => _onReRequest(e),
+                          icon: const Icon(Icons.refresh),
+                          label: const Text("ส่งตรวจอีกครั้ง"),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.black,
+                            backgroundColor: Colors.white,
+                            side: const BorderSide(color: Colors.grey),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              ),
           ],
         ),
       );
@@ -522,9 +582,8 @@ class _ShoppageState extends State<Shoppage> {
 
   /// คืนค่าวันนัดตรวจของกลุ่ม (ถ้าไม่มี ➜ 'DD/MM/YYYY')
   String _pickAppointmentDay(RequestGroup g) {
-    // อิงจาก pending ก่อน ถ้าไม่มีค่อยดู approved
-    final src = g.pending.isNotEmpty ? g.pending : g.approved;
-    // TODO(rejected): ถ้าจะรองรับ rejected ให้เติมลงในลอจิกนี้ด้วย
+    // อิงจาก pending ก่อน ถ้าไม่มีค่อยดู approved -> ถ้าอยากรวม rejected ก็เพิ่มเข้าไปได้
+    final src = g.pending.isNotEmpty ? g.pending : (g.approved.isNotEmpty ? g.approved : g.rejected);
     if (src.isEmpty) return 'DD/MM/YYYY';
     final iso = src.first.appointmentDay;
     return _fmtAppt(iso);
@@ -655,7 +714,7 @@ class RequestItem {
   final int id;
   final int? shopId;
   final String vegeName;
-  final String status; // 'pending' | 'approved'  // TODO(rejected): เพิ่ม 'rejected' ภายหลัง
+  final String status; // 'pending' | 'approved' | 'rejected'
   final String? appointmentDay;
   final String? dateInspection;
 
@@ -673,14 +732,13 @@ class RequestGroup {
   final String? dateRaw; // คาดรูป YYYY-MM-DD
   final List<RequestItem> pending;
   final List<RequestItem> approved;
-  // TODO(rejected): เปิดใช้เมื่อพร้อม
-  // final List<RequestItem> rejected;
+  final List<RequestItem> rejected;
 
   RequestGroup(
     this.dateRaw, {
     this.pending = const [],
     this.approved = const [],
-    // this.rejected = const [],
+    this.rejected = const [],
   });
 
   DateTime? get dateAsDate {
