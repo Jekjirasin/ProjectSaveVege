@@ -5,11 +5,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:geolocator/geolocator.dart';
 
-// ✅ หน้าล็อกอิน
+// ✅ หน้าล็อกอิน/ร้าน
 import 'loginuserpage.dart';
-// ✅ หน้าร้านค้า (มีอยู่แล้ว)
 import 'shoppage.dart';
+
+// (เผื่ออนาคตจะกดดูผลตรวจจากหมุด)
+import 'showresultspage.dart';
 
 class ShowLocationPage extends StatefulWidget {
   const ShowLocationPage({super.key});
@@ -18,12 +21,16 @@ class ShowLocationPage extends StatefulWidget {
 }
 
 class _ShowLocationPageState extends State<ShowLocationPage> {
+  // ---------- STATE ----------
   final TextEditingController _searchCtrl = TextEditingController();
-  final Completer<GoogleMapController> _mapCtrl = Completer<GoogleMapController>();
+  final Completer<GoogleMapController> _mapCtrl =
+      Completer<GoogleMapController>();
 
-  final List<_Shop> _allShops = [];
-  List<_Shop> _visibleShops = [];
-  int? _shopId;
+  // เก็บ “กรุ๊ปร้าน” หลังรวมแล้ว
+  final List<_ShopGroup> _allGroups = [];
+  List<_ShopGroup> _visibleGroups = [];
+
+  int? _shopId; // ใช้แค่สลับปุ่มโปรไฟล์
   bool _loading = true;
 
   static const _kInitialCam = CameraPosition(
@@ -31,75 +38,45 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
     zoom: 12,
   );
 
+  // ---- PREF KEYS ----
+  static const String kRememberMe = 'remember_me';
+  static const String kShopId = 'shop_id';
+  static const String kAuthToken = 'auth_token';
+  static const String kExpiresAt = 'expires_at';
+
+  // helper ปลอดภัย
+  void _safeSetState(VoidCallback fn) {
+    if (!mounted) return;
+    setState(fn);
+  }
+
+  // ✅ บังคับให้ต้องล็อกอินใหม่ทุกครั้ง (ถ้าไม่ได้ติ๊ก Remember)
+  Future<void> _enforceLoginOnLaunch() async {
+    final prefs = await SharedPreferences.getInstance();
+    final remember = prefs.getBool(kRememberMe) ?? false;
+    if (!remember) {
+      await prefs.remove(kShopId);
+      await prefs.remove(kAuthToken);
+      await prefs.remove(kExpiresAt);
+    }
+  }
+
   String _query = "";
   Timer? _debounce;
 
+  // ---------- LIFECYCLE ----------
   @override
   void initState() {
     super.initState();
-    _loadShopId();
-    _fetchFromApi(); // ✅ ดึงข้อมูลจริงจาก backend
+    _enforceLoginOnLaunch().then((_) async {
+      await _loadShopId();
+      await _fetchFromApi(); // ดึงจาก /results/map-pins/1 แล้ว “กรุ๊ปตาม shopId”
+      await _initToUserLocation();
+    });
+
     _searchCtrl.addListener(() {
-      if (mounted) setState(() {});
+      if (mounted) setState(() {}); // โชว์/ซ่อนปุ่มล้าง
     });
-  }
-
-  Future<void> _loadShopId() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
-    setState(() {
-      _shopId = prefs.getInt('shop_id');
-      _loading = false;
-    });
-  }
-
-  // ✅ รวม URL ให้ปลอดภัย (กัน space / slash เกิน)
-  String _joinUrl(String base, String path) {
-    final b = base.trim().replaceAll(RegExp(r'/+$'), '');
-    final p = path.trim().replaceAll(RegExp(r'^/+'), '');
-    return '$b/$p';
-  }
-
-  // ✅ ดึงข้อมูลจาก API /results/map-pins
-  Future<void> _fetchFromApi() async {
-    try {
-      final base = (dotenv.env['BACKEND_API_URL'] ?? 'http://10.0.2.2:8081/api').trim();
-      final url = _joinUrl(base, '/results/map-pins');
-      debugPrint('🌐 GET $url');
-
-      final res = await Dio().get(url);
-      if (res.statusCode == 200 && res.data is List) {
-        final List data = res.data as List;
-        final List<_Shop> shops = [];
-
-        for (final item in data) {
-          final name = (item['shopName'] ?? '').toString().trim();
-          final loc = (item['location'] ?? '').toString().trim();
-          if (name.isEmpty || loc.isEmpty) continue;
-
-          final parts = loc.split(',');
-          if (parts.length != 2) continue;
-          final lat = double.tryParse(parts[0].trim());
-          final lng = double.tryParse(parts[1].trim());
-          if (lat == null || lng == null) continue;
-
-          shops.add(_Shop(name: name, pos: LatLng(lat, lng), passed: true));
-        }
-
-        setState(() {
-          _allShops
-            ..clear()
-            ..addAll(shops);
-          _visibleShops = List.from(shops);
-        });
-
-        debugPrint("✅ โหลดข้อมูลร้านสำเร็จ: ${shops.length} ร้าน");
-      } else {
-        debugPrint("⚠️ ไม่พบข้อมูลร้าน / response ไม่ถูกต้อง (${res.statusCode})");
-      }
-    } catch (e) {
-      debugPrint("❌ เกิดข้อผิดพลาดในการโหลดร้านจาก API: $e");
-    }
   }
 
   @override
@@ -109,37 +86,301 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
     super.dispose();
   }
 
+  // ---------- LOCATION ----------
+  Future<void> _initToUserLocation() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) return;
+
+      LocationPermission perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied ||
+          perm == LocationPermission.deniedForever) {
+        return;
+      }
+
+      final pos = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+      );
+      if (!mounted) return;
+      if (!_mapCtrl.isCompleted) return;
+      final ctrl = await _mapCtrl.future;
+      if (!mounted) return;
+
+      if (_visibleGroups.isNotEmpty) {
+        await _fitAllMarkers();
+      } else {
+        await ctrl.animateCamera(
+          CameraUpdate.newLatLngZoom(LatLng(pos.latitude, pos.longitude), 15),
+        );
+      }
+    } catch (_) {}
+  }
+
+  // ---------- PREFS ----------
+  Future<void> _loadShopId() async {
+    final prefs = await SharedPreferences.getInstance();
+    final remember = prefs.getBool(kRememberMe) ?? false;
+    final id = prefs.getInt(kShopId);
+    _safeSetState(() {
+      _shopId = (remember && id != null && id > 0) ? id : null;
+    });
+  }
+
+  // ---------- API ----------
+  String _joinUrl(String base, String path) {
+    final b = base.trim().replaceAll(RegExp(r'/+$'), '');
+    final p = path.trim().replaceAll(RegExp(r'^/+'), '');
+    return '$b/$p';
+  }
+
+  bool _isApproved(dynamic item) {
+    final result = (item['result'] ?? '').toString().trim().toLowerCase();
+    final status = (item['status'] ?? '').toString().trim().toLowerCase();
+    final passed = item['passed'];
+    final byResult =
+        result.contains('ผ่าน') ||
+        result == 'approved' ||
+        result == 'pass' ||
+        result == 'passed';
+    final byStatus =
+        status.contains('ผ่าน') ||
+        status == 'approved' ||
+        status == 'pass' ||
+        status == 'passed';
+    final byBool = passed == true;
+    return byResult || byStatus || byBool;
+  }
+
+  /// ดึงหมุดจาก /results/map-pins/1 แล้ว “รวมกลุ่มตาม shopId”
+  Future<void> _fetchFromApi() async {
+    try {
+      _safeSetState(() => _loading = true);
+      final dio = Dio();
+      final base = (dotenv.env['BACKEND_API_URL'] ?? 'http://10.0.2.2:8081/api')
+          .trim();
+
+      // กันกรณี base มี/ไม่มี /api
+      final candidates = <String>[
+        _joinUrl(base, '/results/map-pins'),
+        _joinUrl(base, '/api/results/map-pins'),
+      ];
+
+      Response? ok;
+      for (final url in candidates) {
+        final res = await dio.get(
+          url,
+          options: Options(validateStatus: (s) => true),
+        );
+        if (!mounted) return;
+        if (res.statusCode == 200 && res.data is List) {
+          ok = res;
+          break;
+        }
+      }
+      if (ok == null) {
+        _safeSetState(() => _loading = false);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('โหลดข้อมูลไม่สำเร็จ (404) กรุณาตรวจ URL / .env'),
+          ),
+        );
+        return;
+      }
+
+      // แปลงเป็น "จุดดิบ"
+      final List<_ShopPin> pins = [];
+      for (final item in (ok.data as List)) {
+        // if (!_isApproved(item)) continue;
+
+        final name = (item['shopName'] ?? '').toString().trim();
+        final loc = (item['location'] ?? '').toString().trim();
+        if (name.isEmpty || loc.isEmpty) continue;
+
+        final parts = loc.split(',');
+        if (parts.length != 2) continue;
+
+        final lat = double.tryParse(parts[0].trim());
+        final lng = double.tryParse(parts[1].trim());
+        if (lat == null || lng == null) continue;
+
+        final sidRaw = item['shopId'];
+        final int? sid = (sidRaw is int)
+            ? sidRaw
+            : int.tryParse((sidRaw ?? '').toString());
+        if (sid == null)
+          continue; // ถ้าไม่มี shopId ข้าม ไม่งั้นจะไปรวมเป็นร้านเดียว
+
+        // ⬇️ เก็บฟิลด์เสริม ถ้ามีใน payload
+        final vegeName = (item['vegeName'] ?? '').toString().trim();
+        final resultText = (item['result'] ?? 'ผ่านการตรวจสอบ')
+            .toString()
+            .trim();
+        final testedDate = (item['testedDate'] ?? '')
+            .toString()
+            .trim(); // เช่น 2025-10-30
+        final certificateUrl = (item['certificateUrl'] ?? '').toString().trim();
+        final certificateImageUrl = (item['certificateImageUrl'] ?? '')
+            .toString()
+            .trim();
+
+        pins.add(
+          _ShopPin(
+            shopId: sid,
+            name: name,
+            pos: LatLng(lat, lng),
+            vegeName: vegeName.isEmpty ? null : vegeName,
+            resultText: resultText.isEmpty ? null : resultText,
+            testedDate: testedDate.isEmpty ? null : testedDate,
+            certificateUrl: certificateUrl.isEmpty ? null : certificateUrl,
+            certificateImageUrl: certificateImageUrl.isEmpty
+                ? null
+                : certificateImageUrl,
+            locationText: '$lat,$lng',
+          ),
+        );
+      }
+
+      // 🔴 รวมกลุ่มตาม shopId → คำนวณ centroid + count + representative fields
+      final groups = _groupPinsByShop(pins);
+
+      _safeSetState(() {
+        _allGroups
+          ..clear()
+          ..addAll(groups);
+        _visibleGroups = List.from(groups);
+        _loading = false;
+      });
+
+      await _fitAllMarkers();
+    } catch (e) {
+      if (!mounted) return;
+      _safeSetState(() => _loading = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('เชื่อมต่อ API ไม่ได้: $e')));
+    }
+  }
+
+  // รวมกลุ่มตาม shopId แล้วคำนวณ centroid + เลือก representative fields
+  List<_ShopGroup> _groupPinsByShop(List<_ShopPin> pins) {
+    final Map<int, List<_ShopPin>> byShop = {};
+    for (final p in pins) {
+      byShop.putIfAbsent(p.shopId, () => []).add(p);
+    }
+
+    final List<_ShopGroup> out = [];
+    byShop.forEach((shopId, list) {
+      // ชื่อร้าน: เอาชื่อที่เจอบ่อยที่สุด หรือชื่อแรก
+      final name =
+          _mostFrequentName(list) ??
+          (list.isNotEmpty ? list.first.name : 'ร้าน $shopId');
+
+      // centroid
+      double sumLat = 0, sumLng = 0;
+      for (final p in list) {
+        sumLat += p.pos.latitude;
+        sumLng += p.pos.longitude;
+      }
+      final centroid = LatLng(sumLat / list.length, sumLng / list.length);
+
+      // representative fields: ใช้อันแรกที่ไม่ว่าง
+      String? firstNonEmptyString(String? Function(_ShopPin p) pick) {
+        for (final p in list) {
+          final v = pick(p);
+          if (v != null && v.trim().isNotEmpty) return v.trim();
+        }
+        return null;
+      }
+
+      out.add(
+        _ShopGroup(
+          shopId: shopId,
+          name: name,
+          pos: centroid,
+          count: list.length,
+          points: list.map((e) => e.pos).toList(),
+          vegeName: firstNonEmptyString((p) => p.vegeName),
+          resultText:
+              firstNonEmptyString((p) => p.resultText) ?? 'ผ่านการตรวจสอบ',
+          testedDate: firstNonEmptyString((p) => p.testedDate),
+          certificateUrl: firstNonEmptyString((p) => p.certificateUrl),
+          certificateImageUrl: firstNonEmptyString(
+            (p) => p.certificateImageUrl,
+          ),
+          locationText: '${centroid.latitude},${centroid.longitude}',
+        ),
+      );
+    });
+
+    // sort ตามชื่อร้าน
+    out.sort((a, b) => a.name.compareTo(b.name));
+    return out;
+  }
+
+  String? _mostFrequentName(List<_ShopPin> list) {
+    if (list.isEmpty) return null;
+    final map = <String, int>{};
+    for (final p in list) {
+      map[p.name] = (map[p.name] ?? 0) + 1;
+    }
+    String? best;
+    int bestCnt = -1;
+    map.forEach((k, v) {
+      if (v > bestCnt) {
+        best = k;
+        bestCnt = v;
+      }
+    });
+    return best;
+  }
+
+  // ---------- NAV HELPERS ----------
+  Future<void> _openResultPage(_ShopGroup g) async {
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Showresultspage(shopId: g.shopId, shopName: g.name),
+      ),
+    );
+  }
+
   Future<void> _openGoogleMaps(LatLng target) async {
     final url = Uri.parse(
       "https://www.google.com/maps/dir/?api=1&destination=${target.latitude},${target.longitude}",
     );
     if (await canLaunchUrl(url)) {
       await launchUrl(url, mode: LaunchMode.externalApplication);
-    } else {
-      debugPrint("ไม่สามารถเปิด Google Maps ได้");
     }
   }
 
   Future<void> _applyFilterAndZoom({bool animateToFirstIfSingle = true}) async {
     final q = _query.trim().toLowerCase();
 
-    setState(() {
-      _visibleShops = _allShops
-          .where((s) => s.passed)
-          .where((s) => s.name.toLowerCase().contains(q))
+    _safeSetState(() {
+      _visibleGroups = _allGroups
+          .where(
+            (g) => g.name.toLowerCase().contains(q) || g.shopId.toString() == q,
+          )
           .toList();
     });
 
+    if (!_mapCtrl.isCompleted) return;
     final ctrl = await _mapCtrl.future;
+    if (!mounted) return;
 
-    if (_visibleShops.isEmpty) {
+    if (_visibleGroups.isEmpty) {
       await ctrl.animateCamera(CameraUpdate.newCameraPosition(_kInitialCam));
       return;
     }
 
-    if (_visibleShops.length == 1 && animateToFirstIfSingle) {
+    if (_visibleGroups.length == 1 && animateToFirstIfSingle) {
       await ctrl.animateCamera(
-        CameraUpdate.newLatLngZoom(_visibleShops.first.pos, 15),
+        CameraUpdate.newLatLngZoom(_visibleGroups.first.pos, 15),
       );
     } else {
       await _fitAllMarkers();
@@ -168,37 +409,44 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
   }
 
   Set<Marker> get _markers {
-    return _visibleShops.map((s) {
+    return _visibleGroups.map((g) {
       return Marker(
-        markerId: MarkerId('shop_${s.name}_${s.pos.latitude}_${s.pos.longitude}'),
-        position: s.pos,
+        markerId: MarkerId(
+          'shop_${g.shopId}_${g.pos.latitude}_${g.pos.longitude}',
+        ),
+        position: g.pos,
         infoWindow: InfoWindow(
-          title: s.name,
-          snippet: "แตะเพื่อเปิดเส้นทาง",
-          onTap: () => _openGoogleMaps(s.pos),
+          title: '${g.name}',
+          snippet: 'แตะเพื่อดูผลตรวจ',
+          onTap: () => _openResultPage(g),
         ),
       );
     }).toSet();
   }
 
   Future<void> _fitAllMarkers() async {
-    if (_visibleShops.isEmpty) return;
+    if (_visibleGroups.isEmpty) return;
+    if (!_mapCtrl.isCompleted) return;
     final ctrl = await _mapCtrl.future;
+    if (!mounted) return;
 
-    if (_visibleShops.length == 1) {
+    if (_visibleGroups.length == 1) {
       await ctrl.animateCamera(
-        CameraUpdate.newLatLngZoom(_visibleShops.first.pos, 15),
+        CameraUpdate.newLatLngZoom(_visibleGroups.first.pos, 15),
       );
       return;
     }
 
     try {
-      final bounds = _computeBounds(_visibleShops.map((e) => e.pos).toList(), pad: 0.001);
+      final bounds = _computeBounds(
+        _visibleGroups.map((e) => e.pos).toList(),
+        pad: 0.001,
+      );
       final cameraUpdate = CameraUpdate.newLatLngBounds(bounds, 80);
       await ctrl.animateCamera(cameraUpdate);
     } catch (_) {
       await ctrl.animateCamera(
-        CameraUpdate.newLatLngZoom(_visibleShops.first.pos, 15),
+        CameraUpdate.newLatLngZoom(_visibleGroups.first.pos, 15),
       );
     }
   }
@@ -231,6 +479,7 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
     );
   }
 
+  // ---------- UI ----------
   @override
   Widget build(BuildContext context) {
     final loginButton = OutlinedButton(
@@ -245,9 +494,13 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
           MaterialPageRoute(builder: (_) => const Loginuserpage()),
         );
         if (!mounted) return;
-        await _loadShopId();
+        await _loadShopId(); // อัปเดตสถานะ UI เท่านั้น
+        await _fetchFromApi(); // รีเฟรชหมุด
       },
-      child: const Text("เข้าสู่ระบบ", style: TextStyle(color: Colors.black, fontSize: 16)),
+      child: const Text(
+        "เข้าสู่ระบบ",
+        style: TextStyle(color: Colors.black, fontSize: 16),
+      ),
     );
 
     final profileIcon = IconButton(
@@ -257,7 +510,9 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
           context,
           MaterialPageRoute(builder: (_) => const Shoppage()),
         );
+        if (!mounted) return;
         await _loadShopId();
+        await _fetchFromApi();
       },
       icon: const Icon(Icons.person, color: Colors.black),
     );
@@ -265,20 +520,34 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        title: const Text("ร้านค้าผักปลอดสารพิษ", style: TextStyle(fontSize: 24)),
+        title: const Text(
+          "ร้านค้าผักปลอดสารพิษ",
+          style: TextStyle(fontSize: 24),
+        ),
         backgroundColor: const Color.fromARGB(255, 129, 236, 132),
         actions: [
+          // IconButton(
+          //   tooltip: 'รีเฟรช',
+          //   onPressed: _fetchFromApi,
+          //   icon: const Icon(Icons.refresh, color: Colors.black),
+          // ),
           if (_loading)
             const Padding(
               padding: EdgeInsets.only(right: 12),
               child: Center(
-                child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                child: SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
               ),
             )
           else
             Padding(
               padding: const EdgeInsets.only(right: 8),
-              child: (_shopId != null && _shopId! > 0) ? profileIcon : loginButton,
+              child: (_shopId != null && _shopId! > 0)
+                  ? profileIcon
+                  : loginButton,
             ),
         ],
         bottom: PreferredSize(
@@ -291,7 +560,7 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
               child: TextField(
                 controller: _searchCtrl,
                 decoration: InputDecoration(
-                  hintText: "ค้นหาร้านที่ตรวจผ่าน...",
+                  hintText: "ค้นหา: ชื่อร้าน",
                   prefixIcon: const Icon(Icons.search),
                   suffixIcon: (_searchCtrl.text.isNotEmpty)
                       ? IconButton(
@@ -325,12 +594,13 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
                   initialCameraPosition: _kInitialCam,
                   mapType: MapType.normal,
                   markers: _markers,
-                  myLocationEnabled: false,
+                  myLocationEnabled: true,
                   myLocationButtonEnabled: true,
                   zoomControlsEnabled: false,
                   onMapCreated: (c) async {
                     if (!_mapCtrl.isCompleted) _mapCtrl.complete(c);
                     await Future.delayed(const Duration(milliseconds: 300));
+                    if (!mounted) return;
                     await _fitAllMarkers();
                   },
                 ),
@@ -340,9 +610,12 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
                   child: FloatingActionButton.extended(
                     heroTag: "fit_all",
                     onPressed: () async {
-                      if (_visibleShops.isEmpty) {
+                      if (_visibleGroups.isEmpty) {
+                        if (!_mapCtrl.isCompleted) return;
                         final ctrl = await _mapCtrl.future;
-                        await ctrl.animateCamera(CameraUpdate.newCameraPosition(_kInitialCam));
+                        await ctrl.animateCamera(
+                          CameraUpdate.newCameraPosition(_kInitialCam),
+                        );
                       } else {
                         await _fitAllMarkers();
                       }
@@ -361,22 +634,32 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
                 color: Colors.white,
                 boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 5)],
               ),
-              child: (_visibleShops.isEmpty)
+              child: (_visibleGroups.isEmpty)
                   ? const _EmptyResult()
                   : ListView.separated(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      itemCount: _visibleShops.length,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      itemCount: _visibleGroups.length,
                       separatorBuilder: (_, __) => const Divider(height: 16),
                       itemBuilder: (context, index) {
-                        final s = _visibleShops[index];
+                        final g = _visibleGroups[index];
                         return Row(
                           children: [
-                            const Icon(Icons.verified, color: Colors.green, size: 18),
+                            const Icon(
+                              Icons.verified,
+                              color: Colors.green,
+                              size: 18,
+                            ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                s.name,
-                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                                '${g.name}',
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -384,11 +667,20 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
                             ElevatedButton.icon(
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: Colors.green,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
                               ),
-                              onPressed: () => _openGoogleMaps(s.pos),
-                              icon: const Icon(Icons.directions, color: Colors.white),
-                              label: const Text("นำทาง", style: TextStyle(color: Colors.white)),
+                              onPressed: () =>
+                                  _openGoogleMaps(g.pos), // ⬅️ นำทางอย่างเดียว
+                              icon: const Icon(
+                                Icons.directions,
+                                color: Colors.white,
+                              ),
+                              label: const Text(
+                                "นำทาง",
+                                style: TextStyle(color: Colors.white),
+                              ),
                             ),
                           ],
                         );
@@ -403,12 +695,61 @@ class _ShowLocationPageState extends State<ShowLocationPage> {
   }
 }
 
-class _Shop {
+// ---------- MODELS ----------
+class _ShopPin {
+  final int shopId;
   final String name;
   final LatLng pos;
-  final bool passed;
 
-  const _Shop({required this.name, required this.pos, required this.passed});
+  // ⬇️ ข้อมูลเสริมสำหรับโชว์ผลตรวจ
+  final String? vegeName;
+  final String? resultText;
+  final String? testedDate;
+  final String? certificateUrl;
+  final String? certificateImageUrl;
+  final String? locationText;
+
+  const _ShopPin({
+    required this.shopId,
+    required this.name,
+    required this.pos,
+    this.vegeName,
+    this.resultText,
+    this.testedDate,
+    this.certificateUrl,
+    this.certificateImageUrl,
+    this.locationText,
+  });
+}
+
+class _ShopGroup {
+  final int shopId;
+  final String name;
+  final LatLng pos; // centroid ของทุกพิกัดในร้าน
+  final int count; // จำนวนพิกัดทั้งหมดของร้าน
+  final List<LatLng> points;
+
+  // ⬇️ ตัวแทนข้อมูลสำหรับโชว์หน้า Showresultspage
+  final String? vegeName;
+  final String? resultText;
+  final String? testedDate;
+  final String? certificateUrl;
+  final String? certificateImageUrl;
+  final String? locationText;
+
+  const _ShopGroup({
+    required this.shopId,
+    required this.name,
+    required this.pos,
+    required this.count,
+    required this.points,
+    this.vegeName,
+    this.resultText,
+    this.testedDate,
+    this.certificateUrl,
+    this.certificateImageUrl,
+    this.locationText,
+  });
 }
 
 class _EmptyResult extends StatelessWidget {
@@ -424,7 +765,10 @@ class _EmptyResult extends StatelessWidget {
           children: [
             Icon(Icons.search_off_rounded, size: 42, color: Colors.black45),
             SizedBox(height: 12),
-            Text("ไม่พบร้านที่ตรงกับคำค้นหา", style: TextStyle(fontSize: 16, color: Colors.black54)),
+            Text(
+              "ไม่พบร้านที่ตรงกับคำค้นหา",
+              style: TextStyle(fontSize: 16, color: Colors.black54),
+            ),
           ],
         ),
       ),

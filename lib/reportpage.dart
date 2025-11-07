@@ -8,12 +8,14 @@ import 'package:url_launcher/url_launcher.dart'; // ใช้เปิด Google
 class Reportpage extends StatefulWidget {
   const Reportpage({
     super.key,
-    this.shopId,          // ส่งจากหน้า Admin ได้ (ถ้าไม่ส่งจะอ่านจาก prefs)
-    this.dateInspection,  // YYYY-MM-DD (ถ้าไม่ส่งจะอ่านจาก prefs)
+    this.shopId, // ส่งจากหน้า Admin ได้ (ถ้าไม่ส่งจะอ่านจาก prefs)
+    this.dateInspection, // YYYY-MM-DD (ถ้าไม่ส่งจะอ่านจาก prefs)
+    this.shopLocation, // พิกัด "lat,lng" ถ้ามี
   });
 
   final int? shopId;
   final String? dateInspection;
+  final String? shopLocation;
 
   @override
   State<Reportpage> createState() => _ReportpageState();
@@ -51,15 +53,19 @@ class _ReportpageState extends State<Reportpage> {
     final loc = _s(obj['location']).isNotEmpty
         ? _s(obj['location'])
         : _s(obj['req_location']).isNotEmpty
-            ? _s(obj['req_location'])
-            : _s(obj['requestLocation']).isNotEmpty
-                ? _s(obj['requestLocation'])
-                : '';
+        ? _s(obj['req_location'])
+        : _s(obj['requestLocation']).isNotEmpty
+        ? _s(obj['requestLocation'])
+        : '';
 
     if (loc.isNotEmpty) return loc;
 
-    final lat = _s(obj['lat']).isNotEmpty ? _s(obj['lat']) : _s(obj['latitude']);
-    final lng = _s(obj['lng']).isNotEmpty ? _s(obj['lng']) : _s(obj['longitude']);
+    final lat = _s(obj['lat']).isNotEmpty
+        ? _s(obj['lat'])
+        : _s(obj['latitude']);
+    final lng = _s(obj['lng']).isNotEmpty
+        ? _s(obj['lng'])
+        : _s(obj['longitude']);
     if (lat.isNotEmpty && lng.isNotEmpty) return '$lat,$lng';
 
     return null;
@@ -71,7 +77,8 @@ class _ReportpageState extends State<Reportpage> {
     if (t.isEmpty) return null;
     final re = RegExp(r'^\d{4}-\d{2}-\d{2}$');
     if (re.hasMatch(t)) return t;
-    if (t.length >= 10 && RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(t.substring(0, 10))) {
+    if (t.length >= 10 &&
+        RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(t.substring(0, 10))) {
       return t.substring(0, 10);
     }
     final dt = DateTime.tryParse(t);
@@ -99,7 +106,8 @@ class _ReportpageState extends State<Reportpage> {
       final prefs = await SharedPreferences.getInstance();
 
       // 1) shopId
-      _shopId = widget.shopId ??
+      _shopId =
+          widget.shopId ??
           prefs.getInt('shop_id') ??
           int.tryParse(prefs.getString('shop_id') ?? '');
 
@@ -168,7 +176,9 @@ class _ReportpageState extends State<Reportpage> {
           continue;
         }
 
-        final List reqs = (g['requests'] is List) ? g['requests'] as List : const [];
+        final List reqs = (g['requests'] is List)
+            ? g['requests'] as List
+            : const [];
         for (final r in reqs) {
           if (r is! Map) continue;
 
@@ -187,8 +197,9 @@ class _ReportpageState extends State<Reportpage> {
           final String createdAt = _toStr(r['dateInspection']).isNotEmpty
               ? _toStr(r['dateInspection'])
               : (groupDate ?? '');
-          final String? status =
-              _toStr(r['status']).isNotEmpty ? _toStr(r['status']) : null;
+          final String? status = _toStr(r['status']).isNotEmpty
+              ? _toStr(r['status'])
+              : null;
 
           // location request-level ถ้าไม่มี fallback group
           final String? loc = _pickLocation(r) ?? groupLoc;
@@ -197,7 +208,8 @@ class _ReportpageState extends State<Reportpage> {
             final cur = byId[reqId]!;
             final next = cur.copyWith(
               veggies: vege.isNotEmpty ? [vege] : null,
-              createdAt: cur.createdAt ?? (createdAt.isNotEmpty ? createdAt : null),
+              createdAt:
+                  cur.createdAt ?? (createdAt.isNotEmpty ? createdAt : null),
               status: cur.status ?? status,
               location: cur.location ?? loc,
             );
@@ -231,9 +243,13 @@ class _ReportpageState extends State<Reportpage> {
     _requests = arr
         .whereType<Map<String, dynamic>>()
         .map((e) => InspectRequest.fromMap(e)) // fromMap รองรับ location แล้ว
-        .where((e) =>
-            _filterDateYmd == null ||
-            (_filterDateYmd != null && e.createdAt != null && _sameYmd(e.createdAt, _filterDateYmd)))
+        .where(
+          (e) =>
+              _filterDateYmd == null ||
+              (_filterDateYmd != null &&
+                  e.createdAt != null &&
+                  _sameYmd(e.createdAt, _filterDateYmd)),
+        )
         .toList();
   }
 
@@ -248,7 +264,9 @@ class _ReportpageState extends State<Reportpage> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('เลือกไฟล์ไม่สำเร็จ: $e')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('เลือกไฟล์ไม่สำเร็จ: $e')));
     }
   }
 
@@ -307,7 +325,9 @@ class _ReportpageState extends State<Reportpage> {
   // ===== helper สำหรับเช็ค/ปกติสถานะ =====
   String _normStatus(String? s) {
     final x = (s ?? '').toLowerCase();
-    return (x == 'approved' || x == 'rejected' || x == 'pending') ? x : 'pending';
+    return (x == 'approved' || x == 'rejected' || x == 'pending')
+        ? x
+        : 'pending';
   }
 
   String _finalStatusFor(InspectRequest r) {
@@ -316,6 +336,10 @@ class _ReportpageState extends State<Reportpage> {
 
   // helper: หาตำแหน่งร้านจาก request ตัวแรกที่มี location
   String? get _shopLocationFromData {
+    // ถ้า caller ส่งมากับ widget ให้ใช้ก่อน
+    final fromWidget = (widget.shopLocation ?? '').trim();
+    if (fromWidget.isNotEmpty) return fromWidget;
+
     for (final r in _requests) {
       final s = r.location?.trim();
       if (s != null && s.isNotEmpty) return s;
@@ -331,12 +355,18 @@ class _ReportpageState extends State<Reportpage> {
       final lat = double.tryParse(parts[0].trim());
       final lng = double.tryParse(parts[1].trim());
       if (lat != null && lng != null) {
-        url = Uri.parse('https://www.google.com/maps/search/?api=1&query=${lat.toStringAsFixed(6)},${lng.toStringAsFixed(6)}');
+        url = Uri.parse(
+          'https://www.google.com/maps/search/?api=1&query=${lat.toStringAsFixed(6)},${lng.toStringAsFixed(6)}',
+        );
       } else {
-        url = Uri.parse('https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(loc)}');
+        url = Uri.parse(
+          'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(loc)}',
+        );
       }
     } else {
-      url = Uri.parse('https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(loc)}');
+      url = Uri.parse(
+        'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(loc)}',
+      );
     }
 
     if (await canLaunchUrl(url)) {
@@ -344,14 +374,33 @@ class _ReportpageState extends State<Reportpage> {
     }
   }
 
+  // ========= helper: แปลง Shop -> JSON เต็มชุด =========
+  Map<String, dynamic> _shopToJson(Shop s) {
+    return {
+      "id": s.id, // ✅ สำคัญมากสำหรับ backend (shop.id)
+      "shopName": s.shopName,
+      "houseNumber": s.houseNumber,
+      "moo": s.moo,
+      "street": s.street,
+      "tumbon": s.tumbon,
+      "amper": s.amper,
+      "province": s.province,
+      "phone": s.phone,
+    };
+  }
+
   // ===== กดบันทึก: POST results (เฉพาะ approved) + PUT requests (เฉพาะที่เปลี่ยน) =====
   Future<void> _submit() async {
     if (_shopId == null || _shop == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('ไม่พบข้อมูลร้าน')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('ไม่พบข้อมูลร้าน')));
       return;
     }
     if (_requests.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('ไม่พบคำขอของร้านนี้')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('ไม่พบคำขอของร้านนี้')));
       return;
     }
 
@@ -364,34 +413,38 @@ class _ReportpageState extends State<Reportpage> {
     final List<Map<String, dynamic>> toPost = [];
 
     for (final r in _requests) {
-      final raw = (_statusByRequest[r.id] ?? r.status ?? 'pending').toLowerCase().trim();
-      final status = (raw == 'approved' || raw == 'rejected' || raw == 'pending') ? raw : 'pending';
+      final raw = (_statusByRequest[r.id] ?? r.status ?? 'pending')
+          .toLowerCase()
+          .trim();
+      final status =
+          (raw == 'approved' || raw == 'rejected' || raw == 'pending')
+          ? raw
+          : 'pending';
 
       if (status == 'approved') approvedCount++;
       if (status == 'rejected') rejectedCount++;
-      if (status == 'pending')  pendingCount++;
-
+      if (status == 'pending') pendingCount++;
       if (status != 'approved') continue; // results เฉพาะ approved
 
-      final resultText = _resultTextFromStatus(status); // "ผ่านการตรวจสอบ"
+      final resultText = _resultTextFromStatus(status);
       final vegs = (r.veggies.isNotEmpty) ? r.veggies : <String>['ไม่ระบุ'];
+      final loc = r.location ?? _shopLocationFromData ?? "";
 
       for (final v in vegs) {
         toPost.add({
-          "shopId": _shopId,
+          "shop": _shopToJson(_shop!), // ส่ง object shop มี id
           "shopName": _shop?.shopName ?? "",
           "vegeName": v,
           "result": resultText,
-          "location": r.location ?? (_shopLocationFromData ?? ""),
+          "location": loc,
+          if (_filterDateYmd != null) "dateInspection": _filterDateYmd,
         });
       }
     }
 
-    debugPrint('[RESULTS] toPost=${toPost.length}');
-    if (toPost.isNotEmpty) debugPrint('[RESULTS] example payload: ${toPost.first}');
-
     final List<Map<String, dynamic>> postOk = [];
     final List<Map<String, dynamic>> postFail = [];
+    final List<int> createdResultIds = []; // ✅ เก็บ id ที่สร้างสำเร็จ
 
     for (final body in toPost) {
       try {
@@ -403,19 +456,79 @@ class _ReportpageState extends State<Reportpage> {
         final sc = res.statusCode ?? 0;
         if (sc >= 200 && sc < 300) {
           postOk.add({"req": body, "res": res.data});
+
+          // ✅ พยายามดึง resultId จาก response
+          final data = res.data;
+          int? rid;
+          if (data is Map) {
+            // ลองหลายคีย์ที่พบบ่อย
+            final cands = [
+              data['id'],
+              data['resultId'],
+              data['resu_id'],
+              data['resuId'],
+            ];
+            for (final c in cands) {
+              if (c is int) {
+                rid = c;
+                break;
+              }
+              if (c is String) {
+                final t = int.tryParse(c);
+                if (t != null) {
+                  rid = t;
+                  break;
+                }
+              }
+            }
+          }
+          if (rid != null) {
+            createdResultIds.add(rid);
+          } else {
+            debugPrint(
+              '[RESULTS] create OK แต่หา id ไม่เจอใน response: ${res.data}',
+            );
+          }
         } else {
-          postFail.add({"req": body, "err": 'HTTP $sc ${res.statusMessage ?? ''}'});
+          postFail.add({
+            "req": body,
+            "err": 'HTTP $sc ${res.statusMessage ?? ''}',
+          });
         }
       } on DioException catch (e) {
-        postFail.add({"req": body, "err": 'Dio ${e.response?.statusCode ?? '-'} ${e.response?.data ?? e.message}'});
+        postFail.add({
+          "req": body,
+          "err":
+              'Dio ${e.response?.statusCode ?? '-'} ${e.response?.data ?? e.message}',
+        });
       } catch (e) {
         postFail.add({"req": body, "err": e.toString()});
       }
     }
+    // ---------- Phase 1B: ถ้ามีไฟล์แนบ ให้ upload ไปยังผลตรวจที่เพิ่งสร้าง ----------
+    if (_pickedFile != null && createdResultIds.isNotEmpty) {
+      int ok = 0, fail = 0;
+      for (final rid in createdResultIds) {
+        final success = await _uploadCertificateForResult(rid);
+        if (success)
+          ok++;
+        else
+          fail++;
+      }
 
-    if (postFail.isNotEmpty) {
-      for (final f in postFail) {
-        debugPrint('[RESULTS][FAIL] ${f["err"]}  req=${f["req"]}');
+      if (!mounted) return;
+      if (fail == 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('อัปโหลดใบรับรองเรียบร้อย')),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'อัปโหลดใบรับรองสำเร็จ $ok รายการ / ล้มเหลว $fail รายการ',
+            ),
+          ),
+        );
       }
     }
 
@@ -423,8 +536,8 @@ class _ReportpageState extends State<Reportpage> {
     final List<Map<String, dynamic>> putFail = [];
 
     for (final r in _requests) {
-      final chosen = _finalStatusFor(r);      // approved | rejected | pending
-      final current = _normStatus(r.status);  // เดิม
+      final chosen = _finalStatusFor(r); // approved | rejected | pending
+      final current = _normStatus(r.status); // เดิม
 
       if (chosen == current) {
         debugPrint('[REQUESTS] skip id=${r.id}, unchanged ($current)');
@@ -434,8 +547,6 @@ class _ReportpageState extends State<Reportpage> {
       try {
         final res = await ApiService.dio.put(
           '/requests/${r.id}/status',
-          // ถ้าหลังบ้านต้องการ UPPERCASE/appointmentDay ให้ปรับ:
-          // data: {"status": chosen.toUpperCase(), "appointmentDay": _filterDateYmd},
           data: {"status": chosen},
           options: Options(contentType: 'application/json'),
         );
@@ -443,11 +554,15 @@ class _ReportpageState extends State<Reportpage> {
         if (sc >= 200 && sc < 300) {
           debugPrint('[REQUESTS] PUT OK id=${r.id}, $chosen');
         } else {
-          debugPrint('[REQUESTS] PUT FAIL id=${r.id}, code=$sc, body=${res.data}');
+          debugPrint(
+            '[REQUESTS] PUT FAIL id=${r.id}, code=$sc, body=${res.data}',
+          );
           putFail.add({"id": r.id, "code": sc, "body": res.data});
         }
       } on DioException catch (e) {
-        debugPrint('[REQUESTS] Dio err id=${r.id} code=${e.response?.statusCode} data=${e.response?.data}');
+        debugPrint(
+          '[REQUESTS] Dio err id=${r.id} code=${e.response?.statusCode} data=${e.response?.data}',
+        );
         putFail.add({"id": r.id, "err": e.response?.data ?? e.message});
       } catch (e) {
         debugPrint('[REQUESTS] err id=${r.id} $e');
@@ -456,32 +571,39 @@ class _ReportpageState extends State<Reportpage> {
     }
 
     if (putFail.isNotEmpty && mounted) {
-      final msg = putFail.map((x) => 'id=${x["id"]}:${x["code"] ?? x["err"]}').join(' | ');
+      final msg = putFail
+          .map((x) => 'id=${x["id"]}:${x["code"] ?? x["err"]}')
+          .join(' | ');
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('อัปเดต requests ล้มเหลวบางส่วน: ${putFail.length} รายการ ($msg)')),
+        SnackBar(
+          content: Text(
+            'อัปเดต requests ล้มเหลวบางส่วน: ${putFail.length} รายการ ($msg)',
+          ),
+        ),
       );
     }
 
     // ---------- สรุปผล & UI ----------
+    if (!mounted) return;
     if (postFail.isEmpty) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("บันทึกผลตรวจเรียบร้อย")));
-      await _showSuccessDialog(
-        approved: approvedCount,
-        rejected: rejectedCount,
-        pending: pendingCount,
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text("บันทึกผลตรวจเรียบร้อย")));
     } else {
-      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('บันทึกสำเร็จบางส่วน (${postOk.length}/${toPost.length})')),
-      );
-      await _showSuccessDialog(
-        approved: approvedCount,
-        rejected: rejectedCount,
-        pending: pendingCount,
+        SnackBar(
+          content: Text(
+            'บันทึกสำเร็จบางส่วน (${postOk.length}/${toPost.length})',
+          ),
+        ),
       );
     }
+
+    await _showSuccessDialog(
+      approved: approvedCount,
+      rejected: rejectedCount,
+      pending: pendingCount,
+    );
   }
 
   @override
@@ -508,206 +630,276 @@ class _ReportpageState extends State<Reportpage> {
         child: _loading
             ? const Center(child: CircularProgressIndicator())
             : _error != null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16.0),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.red)),
-                          const SizedBox(height: 12),
-                          OutlinedButton(onPressed: _bootstrap, child: const Text('ลองใหม่')),
-                        ],
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(16.0),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.red),
                       ),
-                    ),
-                  )
-                : (_requests.isEmpty
-                    ? const SizedBox.shrink()
-                    : SingleChildScrollView(
-                        padding: const EdgeInsets.all(12),
-                        child: Column(
-                          children: [
-                            // SECTION 1: ข้อมูลร้าน
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                color: sectionBg,
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text("ข้อมูลร้าน", style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-                                  const SizedBox(height: 10),
-                                  Row(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      const Icon(Icons.badge_outlined),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Text("ชื่อร้าน", style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-                                            const SizedBox(height: 4),
-                                            Text(_shop?.shopName ?? "—",
-                                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Row(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      const Padding(
-                                        padding: EdgeInsets.only(top: 2),
-                                        child: Icon(Icons.location_on_outlined),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Text("ที่อยู่", style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-                                            const SizedBox(height: 4),
-                                            Text(_buildAddress(_shop), style: const TextStyle(fontSize: 16, height: 1.3)),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-
-                                  // ตำแหน่ง + เปิดแผนที่
-                                  const SizedBox(height: 12),
-                                  Row(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      const Padding(
-                                        padding: EdgeInsets.only(top: 2),
-                                        child: Icon(Icons.place_outlined),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Text("ตำแหน่ง", style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
-                                            const SizedBox(height: 4),
-                                            Text(_shopLocationFromData ?? "—",
-                                                style: const TextStyle(fontSize: 16, height: 1.3)),
-                                          ],
-                                        ),
-                                      ),
-                                      if (_shopLocationFromData != null)
-                                        TextButton.icon(
-                                          onPressed: () => _openMapsByString(_shopLocationFromData!),
-                                          icon: const Icon(Icons.map),
-                                          label: const Text("เปิดแผนที่"),
-                                        ),
-                                    ],
-                                  ),
-                                ],
-                              ),
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        onPressed: _bootstrap,
+                        child: const Text('ลองใหม่'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            : (_requests.isEmpty
+                  ? const SizedBox.shrink()
+                  : SingleChildScrollView(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        children: [
+                          // SECTION 1: ข้อมูลร้าน
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: sectionBg,
+                              borderRadius: BorderRadius.circular(16),
                             ),
-                            const SizedBox(height: 12),
-
-                            // SECTION 2: รายการคำขอ + Dropdown เปลี่ยนสถานะ
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                color: sectionBg,
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  const Text("คำขอตรวจของร้านนี้",
-                                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-                                  const SizedBox(height: 8),
-                                  Column(
-                                    children: _requests
-                                        .map(
-                                          (r) => Padding(
-                                            padding: const EdgeInsets.only(bottom: 8.0),
-                                            child: _RequestCard(
-                                              request: r,
-                                              currentStatus: _statusByRequest[r.id] ?? r.status ?? 'pending',
-                                              onStatusChanged: (newStatus) {
-                                                setState(() {
-                                                  _statusByRequest[r.id] = newStatus;
-                                                });
-                                              },
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  "ข้อมูลร้าน",
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Icon(Icons.badge_outlined),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            "ชื่อร้าน",
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: Colors.grey.shade600,
                                             ),
                                           ),
-                                        )
-                                        .toList(),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-
-                            // SECTION 3: แนบไฟล์ผลตรวจ (UI)
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                color: sectionBg,
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  const Text("ไฟล์แนบผลตรวจ (ถ้ามี)",
-                                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-                                  const SizedBox(height: 8),
-                                  OutlinedButton.icon(
-                                    onPressed: _pickFile,
-                                    icon: const Icon(Icons.upload_file),
-                                    label: const Text("อัปโหลดไฟล์ผลตรวจ"),
-                                    style: OutlinedButton.styleFrom(
-                                      backgroundColor: Colors.white,
-                                      side: const BorderSide(color: Colors.grey),
-                                      padding: const EdgeInsets.symmetric(vertical: 12),
-                                    ),
-                                  ),
-                                  if (_pickedFileName != null) ...[
-                                    const SizedBox(height: 6),
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            "ไฟล์ที่เลือก: $_pickedFileName",
-                                            style: const TextStyle(fontSize: 14),
-                                            overflow: TextOverflow.ellipsis,
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            _shop?.shopName ?? "—",
+                                            style: const TextStyle(
+                                              fontSize: 18,
+                                              fontWeight: FontWeight.w700,
+                                            ),
                                           ),
-                                        ),
-                                        TextButton(
-                                          onPressed: () => setState(() {
-                                            _pickedFileName = null;
-                                            _pickedFile = null;
-                                          }),
-                                          child: const Text("ลบไฟล์"),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
                                   ],
-                                ],
-                              ),
+                                ),
+                                const SizedBox(height: 12),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Padding(
+                                      padding: EdgeInsets.only(top: 2),
+                                      child: Icon(Icons.location_on_outlined),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            "ที่อยู่",
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: Colors.grey.shade600,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            _buildAddress(_shop),
+                                            style: const TextStyle(
+                                              fontSize: 16,
+                                              height: 1.3,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+
+                                // ตำแหน่ง + เปิดแผนที่
+                                const SizedBox(height: 12),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Padding(
+                                      padding: EdgeInsets.only(top: 2),
+                                      child: Icon(Icons.place_outlined),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            "ตำแหน่ง",
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: Colors.grey.shade600,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            _shopLocationFromData ?? "—",
+                                            style: const TextStyle(
+                                              fontSize: 16,
+                                              height: 1.3,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (_shopLocationFromData != null)
+                                      TextButton.icon(
+                                        onPressed: () => _openMapsByString(
+                                          _shopLocationFromData!,
+                                        ),
+                                        icon: const Icon(Icons.map),
+                                        label: const Text("เปิดแผนที่"),
+                                      ),
+                                  ],
+                                ),
+                              ],
                             ),
+                          ),
+                          const SizedBox(height: 12),
 
-                            const SizedBox(height: 16),
+                          // SECTION 2: รายการคำขอ + Dropdown เปลี่ยนสถานะ
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: sectionBg,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const Text(
+                                  "คำขอตรวจของร้านนี้",
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Column(
+                                  children: _requests
+                                      .map(
+                                        (r) => Padding(
+                                          padding: const EdgeInsets.only(
+                                            bottom: 8.0,
+                                          ),
+                                          child: _RequestCard(
+                                            request: r,
+                                            currentStatus:
+                                                _statusByRequest[r.id] ??
+                                                r.status ??
+                                                'pending',
+                                            onStatusChanged: (newStatus) {
+                                              setState(() {
+                                                _statusByRequest[r.id] =
+                                                    newStatus;
+                                              });
+                                            },
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
 
-                            // ปุ่มบันทึก
-                            _fullWidthGreenButton(onPressed: _submit),
-                            const SizedBox(height: 8),
-                          ],
-                        ),
-                      )),
+                          // SECTION 3: แนบไฟล์ผลตรวจ (UI)
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: sectionBg,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const Text(
+                                  "ไฟล์แนบผลตรวจ (ถ้ามี)",
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                OutlinedButton.icon(
+                                  onPressed: _pickFile,
+                                  icon: const Icon(Icons.upload_file),
+                                  label: const Text("อัปโหลดไฟล์ผลตรวจ"),
+                                  style: OutlinedButton.styleFrom(
+                                    backgroundColor: Colors.white,
+                                    side: const BorderSide(color: Colors.grey),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 12,
+                                    ),
+                                  ),
+                                ),
+                                if (_pickedFileName != null) ...[
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          "ไฟล์ที่เลือก: $_pickedFileName",
+                                          style: const TextStyle(fontSize: 14),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed: () => setState(() {
+                                          _pickedFileName = null;
+                                          _pickedFile = null;
+                                        }),
+                                        child: const Text("ลบไฟล์"),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+
+                          const SizedBox(height: 16),
+
+                          // ปุ่มบันทึก
+                          _fullWidthGreenButton(onPressed: _submit),
+                          const SizedBox(height: 8),
+                        ],
+                      ),
+                    )),
       ),
       backgroundColor: const Color(0xFFF5F5F5),
     );
@@ -722,9 +914,14 @@ class _ReportpageState extends State<Reportpage> {
         style: ElevatedButton.styleFrom(
           backgroundColor: Colors.green,
           padding: const EdgeInsets.symmetric(vertical: 14),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
         ),
-        child: const Text("บันทึกผลตรวจ", style: TextStyle(color: Colors.white, fontSize: 16)),
+        child: const Text(
+          "บันทึกผลตรวจ",
+          style: TextStyle(color: Colors.white, fontSize: 16),
+        ),
       ),
     );
   }
@@ -763,6 +960,50 @@ class _ReportpageState extends State<Reportpage> {
     final address = [line1, line2].where((e) => e.trim().isNotEmpty).join("\n");
     return address.isNotEmpty ? address : "-";
   }
+
+  Future<MultipartFile?> _buildMultipartFileFromPicked() async {
+    if (_pickedFile == null) return null;
+
+    // ถ้ามี bytes มาโดยตรง
+    if (_pickedFile!.bytes != null) {
+      return MultipartFile.fromBytes(
+        _pickedFile!.bytes!,
+        filename: _pickedFile!.name,
+      );
+    }
+
+    // กรณีมี path (Android/iOS/desktop)
+    if ((_pickedFile!.path ?? '').isNotEmpty) {
+      return await MultipartFile.fromFile(
+        _pickedFile!.path!,
+        filename: _pickedFile!.name,
+      );
+    }
+
+    return null;
+  }
+
+  Future<bool> _uploadCertificateForResult(int resultId) async {
+    final mf = await _buildMultipartFileFromPicked();
+    if (mf == null) return false;
+
+    final form = FormData.fromMap({
+      'file': mf, // 👈 ชื่อตาม Postman
+    });
+
+    try {
+      final res = await ApiService.dio.post(
+        '/results/$resultId/certificate-upload',
+        data: form,
+        // ไม่ต้องกำหนด contentType เอง ให้ Dio จัด multipart boundary ให้อัตโนมัติ
+      );
+      final sc = res.statusCode ?? 0;
+      return sc >= 200 && sc < 300;
+    } catch (e) {
+      debugPrint('[CERT-UPLOAD] fail for result=$resultId : $e');
+      return false;
+    }
+  }
 }
 
 // ====== Models ======
@@ -795,7 +1036,8 @@ class Shop {
           ? (json['id'] ?? json['shop_id'])
           : int.tryParse((json['id'] ?? json['shop_id']).toString()) ?? 0,
       shopName: (json['shopName'] ?? json['shop_name'] ?? '').toString(),
-      houseNumber: (json['houseNumber'] ?? json['shop_housenumber'])?.toString(),
+      houseNumber: (json['houseNumber'] ?? json['shop_housenumber'])
+          ?.toString(),
       moo: (json['moo'] ?? json['shop_moo'])?.toString(),
       street: (json['street'] ?? json['shop_street'])?.toString(),
       tumbon: (json['tumbon'] ?? json['shop_tumbon'])?.toString(),
@@ -810,9 +1052,9 @@ class Shop {
 class InspectRequest {
   final int id;
   final List<String> veggies; // รายชื่อผัก
-  final String? createdAt;    // dateInspection
+  final String? createdAt; // dateInspection
   final String? status;
-  final String? location;     // รับจากคำขอ
+  final String? location; // รับจากคำขอ
 
   InspectRequest({
     required this.id,
@@ -859,11 +1101,19 @@ class InspectRequest {
     if (singleVeg.trim().isNotEmpty) {
       vegs = [singleVeg];
     } else {
-      final rawVeg = json['veggies'] ?? json['items'] ?? json['vegetables'] ?? json['veggie_list'];
+      final rawVeg =
+          json['veggies'] ??
+          json['items'] ??
+          json['vegetables'] ??
+          json['veggie_list'];
       if (rawVeg is List) {
         vegs = rawVeg.map((e) => e.toString()).toList();
       } else if (rawVeg is String) {
-        vegs = rawVeg.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+        vegs = rawVeg
+            .split(',')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
       } else {
         vegs = [];
       }
@@ -881,8 +1131,12 @@ class InspectRequest {
     else if (loc3.isNotEmpty)
       loc = loc3;
     if (loc == null || loc.isEmpty) {
-      final lat = (_s(json['lat']).trim().isNotEmpty ? _s(json['lat']).trim() : _s(json['latitude']).trim());
-      final lng = (_s(json['lng']).trim().isNotEmpty ? _s(json['lng']).trim() : _s(json['longitude']).trim());
+      final lat = (_s(json['lat']).trim().isNotEmpty
+          ? _s(json['lat']).trim()
+          : _s(json['latitude']).trim());
+      final lng = (_s(json['lng']).trim().isNotEmpty
+          ? _s(json['lng']).trim()
+          : _s(json['longitude']).trim());
       if (lat.isNotEmpty && lng.isNotEmpty) loc = '$lat,$lng';
     }
 
@@ -906,7 +1160,11 @@ class _RequestCard extends StatelessWidget {
   final String currentStatus;
   final ValueChanged<String> onStatusChanged;
 
-  static const List<String> _statusOptions = ['pending', 'approved', 'rejected'];
+  static const List<String> _statusOptions = [
+    'pending',
+    'approved',
+    'rejected',
+  ];
 
   const _RequestCard({
     required this.request,
@@ -948,7 +1206,10 @@ class _RequestCard extends StatelessWidget {
               const Icon(Icons.assignment_outlined),
               const SizedBox(width: 8),
               const Expanded(
-                child: Text("คำขอ", style: TextStyle(fontWeight: FontWeight.w700)),
+                child: Text(
+                  "คำขอ",
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -990,13 +1251,19 @@ class _RequestCard extends StatelessWidget {
               children: request.veggies
                   .map(
                     (v) => Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.green.shade50,
                         border: Border.all(color: Colors.green.shade200),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: Text(v, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      child: Text(
+                        v,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
                     ),
                   )
                   .toList(),

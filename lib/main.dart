@@ -12,6 +12,7 @@ import 'package:safevege/shopeditpage.dart';
 import 'package:safevege/shoppage.dart';
 import 'package:safevege/showlocationpage.dart';
 import 'package:safevege/adminpage.dart';
+import 'package:safevege/showresultspage.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -40,6 +41,7 @@ class MainApp extends StatelessWidget {
         '/adminpage': (_) => const Adminpage(),
         '/appointmentpage': (_) => const Appointmentpage(),
         '/reportpage': (_) => const Reportpage(),
+        '/showresultspage': (_) => const ShowLocationPage()
       },
     );
   }
